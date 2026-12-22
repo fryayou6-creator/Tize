@@ -468,7 +468,29 @@ export default function TizeApp() {
       setScreen('playing');
     },
     [clearBotTimer]
-  );
+  ); 
+  const handleTimeoutForfeit = useCallback(
+  async (_loserPlayer: Player, winnerPlayer: Player) => {
+    if (!activeRoom?.id || finishCalledForRoomRef.current) return;
+    finishCalledForRoomRef.current = activeRoom.id;
+    await finishSupabaseMatch({
+      roomId: activeRoom.id,
+      winner: winnerPlayer,
+    });
+  },
+  [activeRoom?.id]
+);
+
+const { secondsLeft, isDanger } = useTurnTimer({
+  turnStartedAt: activeRoom?.turn_started_at ?? null,
+  durationSeconds: 45,
+  currentTurnUserId: activeRoom?.current_turn ?? null,
+  myUserId: playerColor != null ? String(playerColor) : null,
+  opponentUserId: null,
+  isGameOver: mode !== 'bet_online' || activeRoom?.status === 'finished',
+  onTimeoutForfeit: handleTimeoutForfeit,
+});
+
 
   const handleCreateOnlineRoom = useCallback(
     async (betAmount: number): Promise<{ error?: string }> => {
