@@ -1173,7 +1173,7 @@ const { secondsLeft, isDanger } = useTurnTimer({
       {showBetBotModal && (
         <BetSetupModal
           mode="bet_bot"
-          balance={localBalance}
+          balance={displayBalance}
           onClose={() => setShowBetBotModal(false)}
           onConfirm={startBetBot}
           onOpenDeposit={() => {
