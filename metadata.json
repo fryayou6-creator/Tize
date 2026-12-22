@@ -1,0 +1,6 @@
+{
+  "name": "Tizè",
+  "description": "Jwèt Gomoku 50×50 an Kreyòl Ayisyen — mòd gratis ak mòd pari HTG (MonCash / NatCash) sou yon griy kaye modèn.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

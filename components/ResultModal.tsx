@@ -1,0 +1,166 @@
+'use client';
+
+import React from 'react';
+import { motion } from 'motion/react';
+import { Eye, Home, RotateCcw, Trophy } from 'lucide-react';
+import { formatHTG, GameMode, getPlayerName, MatchOutcome } from '@/lib/types';
+
+interface ResultModalProps {
+  outcome: MatchOutcome;
+  mode: GameMode;
+  movesCount: number;
+  onPlayAgain: () => void;
+  onInspectBoard: () => void;
+  onMainMenu: () => void;
+}
+
+export default function ResultModal({
+  outcome,
+  mode,
+  movesCount,
+  onPlayAgain,
+  onInspectBoard,
+  onMainMenu,
+}: ResultModalProps) {
+  const isDraw = outcome.winner === 'draw';
+  const isBetting = mode === 'bet_bot' || mode === 'bet_online';
+
+  let headline = '';
+  let subtitle = '';
+  let accentClass = 'text-white';
+
+  if (outcome.winner === 'draw') {
+    headline = 'Egalite!';
+    subtitle = 'Tout kare sou griy la plen san okenn ganyan.';
+    accentClass = 'text-amber-400';
+  } else {
+    const winnerName = getPlayerName(outcome.winner);
+    if (outcome.playerWon === true) {
+      headline = 'Felisitasyon, ou genyen!';
+      subtitle = `${winnerName} aliyen 5 pwen an liy nan ${movesCount} kou.`;
+      accentClass = 'text-emerald-400';
+    } else if (outcome.playerWon === false) {
+      headline = 'Ou pèdi pati sa a';
+      subtitle = `${winnerName} aliyen 5 pwen an liy nan ${movesCount} kou.`;
+      accentClass = 'text-[#e50914]';
+    } else {
+      headline = `${winnerName} genyen!`;
+      subtitle = `5 pwen aliyen an liy apre ${movesCount} kou.`;
+      accentClass = outcome.winner === 2 ? 'text-[#e50914]' : 'text-white';
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="result-modal-title"
+    >
+      <motion.div
+        initial={{ opacity: 0, y: 24, scale: 0.96 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-[#141418] border border-white/10 p-6 shadow-2xl text-center"
+      >
+        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#0b0b0d] border border-white/10">
+          <Trophy className={`h-7 w-7 ${accentClass}`} />
+        </div>
+
+        <h2
+          id="result-modal-title"
+          className={`font-display text-2xl sm:text-3xl font-extrabold tracking-tight ${accentClass}`}
+        >
+          {headline}
+        </h2>
+        <p className="mt-2 text-sm text-[#a1a1aa]">{subtitle}</p>
+
+        {isBetting && (
+          <div className="mt-5 rounded-xl bg-[#0b0b0d] border border-white/[0.08] p-4 space-y-2 text-sm text-left">
+            <div className="flex justify-between">
+              <span className="text-[#a1a1aa]">Miz ou</span>
+              <span className="font-mono tabular-nums text-white font-semibold">
+                {formatHTG(outcome.stake)}
+              </span>
+            </div>
+            {mode === 'bet_online' && (
+              <>
+                <div className="flex justify-between">
+                  <span className="text-[#a1a1aa]">Pòt total</span>
+                  <span className="font-mono tabular-nums text-white">
+                    {formatHTG(outcome.pot)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#a1a1aa]">Frè Tizè (10%)</span>
+                  <span className="font-mono tabular-nums text-[#a1a1aa]">
+                    −{formatHTG(outcome.fee)}
+                  </span>
+                </div>
+              </>
+            )}
+            <div className="pt-2.5 border-t border-white/[0.08] flex justify-between items-center font-bold">
+              <span className="text-white">
+                {isDraw
+                  ? 'Miz ranbouse'
+                  : outcome.netChange >= 0
+                  ? 'Ou resevwa'
+                  : 'Ou pèdi'}
+              </span>
+              <span
+                className={`font-mono tabular-nums text-base ${
+                  isDraw
+                    ? 'text-white'
+                    : outcome.netChange >= 0
+                    ? 'text-emerald-400'
+                    : 'text-[#e50914]'
+                }`}
+              >
+                {isDraw
+                  ? formatHTG(outcome.payout)
+                  : outcome.netChange >= 0
+                  ? `+${formatHTG(outcome.payout)}`
+                  : `−${formatHTG(outcome.stake)}`}
+              </span>
+            </div>
+            {outcome.netChange > 0 && (
+              <p className="text-xs text-[#a1a1aa] pt-1">
+                Pwofi nèt: <span className="font-mono text-emerald-400">+{formatHTG(outcome.netChange)}</span>
+              </p>
+            )}
+          </div>
+        )}
+
+        <div className="mt-6 space-y-2.5">
+          <button
+            type="button"
+            onClick={onPlayAgain}
+            className="w-full h-12 flex items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] text-white text-sm font-bold transition active:scale-[0.98]"
+          >
+            <RotateCcw className="h-4 w-4" />
+            <span>{isBetting ? 'Nouvo Pari' : 'Rejwe'}</span>
+          </button>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={onInspectBoard}
+              className="h-11 flex items-center justify-center gap-1.5 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/10 text-sm font-semibold text-white transition"
+            >
+              <Eye className="h-4 w-4" />
+              <span>Gade Tablo a</span>
+            </button>
+            <button
+              type="button"
+              onClick={onMainMenu}
+              className="h-11 flex items-center justify-center gap-1.5 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/10 text-sm font-semibold text-white transition"
+            >
+              <Home className="h-4 w-4" />
+              <span>Meni Prensipal</span>
+            </button>
+          </div>
+        </div>
+      </motion.div>
+    </div>
+  );
+}
