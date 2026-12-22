@@ -4,40 +4,40 @@ import './globals.css';
 
 const plusJakartaSans = Plus_Jakarta_Sans({
   subsets: ['latin'],
-  weight: ['500', '600', '700', '800'],
+  weight: [500, 600, 700, 800],
   variable: '--font-display',
   display: 'swap',
 });
 
 const dmSans = DM_Sans({
   subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
+  weight: [400, 500, 600, 700],
   variable: '--font-body',
   display: 'swap',
 });
 
 const jetbrainsMono = JetBrains_Mono({
   subsets: ['latin'],
-  weight: ['500', '600', '700'],
+  weight: [500, 600, 700],
   variable: '--font-mono',
   display: 'swap',
 });
 
 export const metadata: Metadata = {
-  title: 'Tizè — Jwèt 5 Pwen an Liy (Gomoku 50×50)',
+  title: 'Tizè - Jwèt 5 Pwen an Liy (Gomoku 50x50)',
   description:
-    'Jwe Tizè, jwèt estrateji 50×50 an Kreyòl Ayisyen. Mòd gratis kont zanmi oswa bot, ak mòd pari HTG ak MonCash/NatCash.',
+    'Jwe Tizè, jwèt estrateji 50x50 an Kreyòl Ayisyen. Mòd gratis kont zanmi oswa bot, ak mòd pari HTG ak MonCash/NatCash.',
   openGraph: {
-    title: 'Tizè — Jwèt 5 Pwen an Liy (Gomoku 50×50)',
+    title: 'Tizè - Jwèt 5 Pwen an Liy (Gomoku 50x50)',
     description:
-      'Jwe Tizè, jwèt estrateji 50×50 an Kreyòl Ayisyen. Mòd gratis kont zanmi oswa bot, ak mòd pari HTG ak MonCash/NatCash.',
+      'Jwe Tizè, jwèt estrateji 50x50 an Kreyòl Ayisyen. Mòd gratis kont zanmi oswa bot, ak mòd pari HTG ak MonCash/NatCash.',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Tizè — Jwèt 5 Pwen an Liy (Gomoku 50×50)',
+    title: 'Tizè - Jwèt 5 Pwen an Liy (Gomoku 50x50)',
     description:
-      'Jwe Tizè, jwèt estrateji 50×50 an Kreyòl Ayisyen. Mòd gratis kont zanmi oswa bot, ak mòd pari HTG.',
+      'Jwe Tizè, jwèt estrateji 50x50 an Kreyòl Ayisyen. Mòd gratis kont zanmi oswa bot, ak mòd pari HTG.',
   },
 };
 
