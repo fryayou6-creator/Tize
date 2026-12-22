@@ -1070,6 +1070,19 @@ const { secondsLeft, isDanger } = useTurnTimer({
               </div>
             </div>
           </div>
+{mode === 'bet_online' && (
+  <div className="flex justify-center py-1">
+    <span
+      className={
+        isDanger
+          ? 'px-2.5 py-0.5 rounded bg-red-600/20 text-red-400 font-bold text-sm'
+          : 'px-2.5 py-0.5 rounded bg-white/10 text-white font-semibold text-sm'
+      }
+    >
+      {secondsLeft}s
+    </span>
+  </div>
+)}
 
           {/* 50×50 HTML5 Canvas Notebook Grid */}
           <div className="relative flex-1 min-h-0 flex">
