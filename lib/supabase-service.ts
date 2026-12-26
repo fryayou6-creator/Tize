@@ -308,7 +308,10 @@ function normalizeRoomRow(row: Record<string, unknown>): SupabaseRoom {
     status,
     moves,
     current_turn: Number(row.current_turn) === 2 ? 2 : 1,
-    winner_id: row.winner_id ? String(row.winner_id) : null,
+    winner_id:
+      row.winner_id && String(row.winner_id).trim().length > 0
+        ? String(row.winner_id).trim()
+        : null,
     turn_started_at: row.turn_started_at ? String(row.turn_started_at) : null,
     created_at: row.created_at ? String(row.created_at) : undefined,
     updated_at: row.updated_at ? String(row.updated_at) : undefined,

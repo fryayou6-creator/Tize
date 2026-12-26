@@ -28,18 +28,28 @@ export function useTurnTimer({
       return;
     }
 
+    const parsedStart = new Date(turnStartedAt).getTime();
+    const nowInit = Date.now();
+    // Guard against stale waiting-room timestamps or device/server clock skew
+    // so a freshly mounted turn never immediately expires at 0s.
+    const effectiveStartMs =
+      !Number.isFinite(parsedStart) ||
+      nowInit - parsedStart >= durationSeconds * 1000 ||
+      parsedStart > nowInit + 5000
+        ? nowInit
+        : parsedStart;
+
     let triggered = false;
 
     const tick = async () => {
-      const startMs = new Date(turnStartedAt).getTime();
-      const elapsedSec = Math.floor((Date.now() - startMs) / 1000);
+      const elapsedSec = Math.max(0, Math.floor((Date.now() - effectiveStartMs) / 1000));
       const remaining = Math.max(0, durationSeconds - elapsedSec);
 
       setSecondsLeft(remaining);
 
       if (remaining === 0 && !triggered) {
         triggered = true;
-        // Se sèlman jwè ki gen tou a (oswa deklanchman pwoteje sou baz done) ki voye forfè a
+        // Se sèlman jwè ki gen tou a ki voye forfè a
         if (currentTurnUserId === myUserId) {
           await onTimeoutForfeit(myUserId, opponentUserId);
         }
