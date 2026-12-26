@@ -138,6 +138,7 @@ export default function TizeApp() {
   const prefsRef = useRef<AppPreferences>(prefs);
   const activeRoomRef = useRef<SupabaseRoom | null>(activeRoom);
   const finishCalledForRoomRef = useRef<string | null>(null);
+  const betBotSettledRef = useRef<boolean>(false);
 
   // Authoritative balance: Supabase profile balance when signed in, localStorage demo otherwise
   const displayBalance = profile ? profile.balance : localBalance;
@@ -280,12 +281,17 @@ export default function TizeApp() {
       let netChange = 0;
       let payout = 0;
 
+      const currProfile = profileRef.current;
+      const isOnlineBetBot = matchMode === 'bet_bot' && Boolean(supabase && currProfile);
+
       if (winner === 'draw') {
         playerWon = undefined;
         if (matchMode === 'bet_bot') {
           payout = breakdown.stake;
           netChange = 0;
-          setLocalBalance((prev) => prev + breakdown.stake);
+          if (!isOnlineBetBot) {
+            setLocalBalance((prev) => prev + breakdown.stake);
+          }
         } else if (isOnline) {
           payout = breakdown.stake;
           netChange = 0;
@@ -298,7 +304,9 @@ export default function TizeApp() {
           if (playerWon) {
             payout = breakdown.winnerPayout;
             netChange = payout - breakdown.stake;
-            setLocalBalance((prev) => prev + payout);
+            if (!isOnlineBetBot) {
+              setLocalBalance((prev) => prev + payout);
+            }
           } else {
             payout = 0;
             netChange = -breakdown.stake;
@@ -311,6 +319,49 @@ export default function TizeApp() {
             payout = 0;
             netChange = -breakdown.stake;
           }
+        }
+      }
+
+      // Bot Betting (Supabase signed in): settle win/loss via RPC instead of local deduction/credit
+      if (
+        isOnlineBetBot &&
+        supabase &&
+        currProfile &&
+        winner !== 'draw' &&
+        !betBotSettledRef.current
+      ) {
+        betBotSettledRef.current = true;
+        const { data: rpcData, error: rpcError } = await supabase.rpc(
+          'settle_bet_bot_match',
+          {
+            p_stake: breakdown.stake,
+            p_won: Boolean(playerWon),
+          }
+        );
+
+        if (rpcError) {
+          betBotSettledRef.current = false;
+          showErrorToast(
+            rpcError.message || 'Nou pa rive regle rezilta pari kont bot la sou sèvè a.'
+          );
+        } else {
+          const returnedBalance =
+            typeof rpcData === 'number' && Number.isFinite(rpcData)
+              ? rpcData
+              : rpcData &&
+                typeof rpcData === 'object' &&
+                'balance' in rpcData &&
+                typeof (rpcData as { balance?: unknown }).balance === 'number'
+              ? (rpcData as { balance: number }).balance
+              : null;
+
+          if (returnedBalance !== null) {
+            setProfile((prev) =>
+              prev ? { ...prev, balance: returnedBalance } : prev
+            );
+          }
+
+          await refreshProfileAndTransactions(currProfile.id, currProfile.email);
         }
       }
 
@@ -420,9 +471,21 @@ export default function TizeApp() {
 
   const startBetBot = useCallback(
     (betAmount: number) => {
-      if (betAmount < 250 || betAmount > localBalanceRef.current) return;
+      const currProfile = profileRef.current;
+      const useSupabaseBetBot = Boolean(supabase && currProfile);
+      const availableBalance = useSupabaseBetBot
+        ? currProfile!.balance
+        : localBalanceRef.current;
+
+      if (betAmount < 250 || betAmount > availableBalance) return;
       playClickSound(prefsRef.current.soundEnabled);
-      setLocalBalance((prev) => prev - betAmount);
+      betBotSettledRef.current = false;
+
+      // Only deduct locally in offline demo mode; Supabase mode settles atomically via RPC
+      if (!useSupabaseBetBot) {
+        setLocalBalance((prev) => prev - betAmount);
+      }
+
       setMode('bet_bot');
       setDifficulty('unbeatable');
       setStake(betAmount);
@@ -756,7 +819,51 @@ const { secondsLeft, isDanger } = useTurnTimer({
     setCurrentPlayer(nextMoves.length % 2 === 0 ? 1 : 2);
   };
 
+  const settleBetBotForfeitIfNeeded = useCallback(async () => {
+    const currProfile = profileRef.current;
+    if (
+      mode === 'bet_bot' &&
+      !outcomeRef.current &&
+      stake >= 250 &&
+      supabase &&
+      currProfile &&
+      !betBotSettledRef.current
+    ) {
+      betBotSettledRef.current = true;
+      const { data: rpcData, error: rpcError } = await supabase.rpc(
+        'settle_bet_bot_match',
+        {
+          p_stake: stake,
+          p_won: false,
+        }
+      );
+      if (rpcError) {
+        betBotSettledRef.current = false;
+        showErrorToast(
+          rpcError.message || 'Nou pa rive anrejistre abandòn pari kont bot la.'
+        );
+      } else {
+        const returnedBalance =
+          typeof rpcData === 'number' && Number.isFinite(rpcData)
+            ? rpcData
+            : rpcData &&
+              typeof rpcData === 'object' &&
+              'balance' in rpcData &&
+              typeof (rpcData as { balance?: unknown }).balance === 'number'
+            ? (rpcData as { balance: number }).balance
+            : null;
+        if (returnedBalance !== null) {
+          setProfile((prev) =>
+            prev ? { ...prev, balance: returnedBalance } : prev
+          );
+        }
+        await refreshProfileAndTransactions(currProfile.id, currProfile.email);
+      }
+    }
+  }, [mode, stake, refreshProfileAndTransactions, showErrorToast]);
+
   const executeRestart = () => {
+    void settleBetBotForfeitIfNeeded();
     setConfirmLeave(null);
     if (mode === 'bet_bot') {
       setShowBetBotModal(true);
@@ -769,6 +876,7 @@ const { secondsLeft, isDanger } = useTurnTimer({
   };
 
   const executeGoMenu = () => {
+    void settleBetBotForfeitIfNeeded();
     clearBotTimer();
     setConfirmLeave(null);
     setShowResultModal(false);
