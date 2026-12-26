@@ -36,33 +36,57 @@ create table if not exists public.rooms (
   host_username text not null,
   guest_username text,
   stake integer not null check (stake >= 250),
-  pot integer not null check (pot = stake * 2),
+  pot integer not null default 0,
   fee integer not null default 0,
   winner_payout integer not null default 0,
   status text not null default 'waiting' check (status in ('waiting', 'playing', 'finished')),
   moves jsonb not null default '[]'::jsonb,
   current_turn integer not null default 1 check (current_turn in (1, 2)),
   winner_id uuid references public.profiles(id) on delete set null,
+  turn_started_at timestamptz default now(),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
+-- Migrasyon san danje pou tab `rooms` ki deja egziste (san efase done)
+alter table public.rooms add column if not exists pot integer not null default 0;
+alter table public.rooms add column if not exists fee integer not null default 0;
+alter table public.rooms add column if not exists winner_payout integer not null default 0;
+alter table public.rooms add column if not exists turn_started_at timestamptz default now();
+
+-- Ranpli pot/frè/peman pou ansyen chanm ki pa t gen kolòn sa yo
+update public.rooms
+set pot = stake * 2,
+    fee = round((stake * 2) * 0.10),
+    winner_payout = (stake * 2) - round((stake * 2) * 0.10)
+where pot = 0 or winner_payout = 0;
+
 alter table public.rooms enable row level security;
 
+drop policy if exists "Tout jwè otantifye ka li chanm yo" on public.rooms;
 create policy "Tout jwè otantifye ka li chanm yo"
   on public.rooms for select
   using (auth.uid() is not null);
 
+drop policy if exists "Jwè ka kreye chanm" on public.rooms;
 create policy "Jwè ka kreye chanm"
   on public.rooms for insert
   with check (auth.uid() = host_id and stake >= 250);
 
+drop policy if exists "Jwè nan chanm ka mete l ajou" on public.rooms;
 create policy "Jwè nan chanm ka mete l ajou"
   on public.rooms for update
-  using (auth.uid() = host_id or auth.uid() = guest_id or (status = 'waiting' and guest_id is null));
+  using (auth.uid() = host_id or auth.uid() = guest_id)
+  with check (auth.uid() = host_id or auth.uid() = guest_id);
 
--- Aktive Realtime sou tab rooms
-alter publication supabase_realtime add table public.rooms;
+-- Aktive Realtime sou tab rooms (san erè si li deja ajoute)
+do $$
+begin
+  alter publication supabase_realtime add table public.rooms;
+exception
+  when duplicate_object then null;
+  when undefined_object then null;
+end $$;
 
 -- 3. Tranzaksyon MonCash / NatCash (transactions)
 create table if not exists public.transactions (
@@ -80,6 +104,7 @@ create table if not exists public.transactions (
 
 alter table public.transactions enable row level security;
 
+drop policy if exists "Jwè ka wè pwòp tranzaksyon li oswa admin ka wè tout" on public.transactions;
 create policy "Jwè ka wè pwòp tranzaksyon li oswa admin ka wè tout"
   on public.transactions for select
   using (
@@ -87,18 +112,287 @@ create policy "Jwè ka wè pwòp tranzaksyon li oswa admin ka wè tout"
     or exists (select 1 from public.profiles where id = auth.uid() and is_admin = true)
   );
 
+drop policy if exists "Jwè ka soumèt demann an atant" on public.transactions;
 create policy "Jwè ka soumèt demann an atant"
   on public.transactions for insert
   with check (auth.uid() = user_id and status = 'pending' and amount >= 250);
 
+drop policy if exists "Admin ka rejte oswa mete demann ajou" on public.transactions;
 create policy "Admin ka rejte oswa mete demann ajou"
   on public.transactions for update
   using (
     exists (select 1 from public.profiles where id = auth.uid() and is_admin = true)
   );
 
--- 4. RPC: finish_match(p_room_id, p_winner_id)
--- Regle balans ganyan an ak frè 10% Tizè sou sèvè a (atomik).
+-- 4. RPC: create_room(p_stake, p_code)
+-- Verifye balans lan, bloke miz jwè ki kreye chanm nan (atomik), epi kreye chanm nan.
+create or replace function public.create_room(
+  p_stake integer,
+  p_code text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_profile public.profiles%rowtype;
+  v_room public.rooms%rowtype;
+  v_code text;
+  v_pot integer;
+  v_fee integer;
+  v_payout integer;
+  v_new_balance integer;
+begin
+  if v_uid is null then
+    raise exception 'Ou dwe konekte anvan ou kreye yon chanm.';
+  end if;
+
+  if p_stake is null or p_stake < 250 then
+    raise exception 'Miz minimòm nan se 250 HTG.';
+  end if;
+
+  v_code := upper(regexp_replace(trim(coalesce(p_code, '')), '\s+', '', 'g'));
+  if length(v_code) < 4 or length(v_code) > 12 then
+    raise exception 'Kòd chanm nan pa valid.';
+  end if;
+
+  select * into v_profile
+  from public.profiles
+  where id = v_uid
+  for update;
+
+  if not found then
+    raise exception 'Pwofil ou pa jwenn. Tanpri rekonekte.';
+  end if;
+
+  if v_profile.balance < p_stake then
+    raise exception 'Ou pa gen ase kòb nan balans ou (% HTG) pou miz sa a.', v_profile.balance;
+  end if;
+
+  v_pot := p_stake * 2;
+  v_fee := round(v_pot * 0.10);
+  v_payout := v_pot - v_fee;
+
+  update public.profiles
+  set balance = balance - p_stake
+  where id = v_uid
+  returning balance into v_new_balance;
+
+  insert into public.rooms (
+    code,
+    host_id,
+    host_username,
+    stake,
+    pot,
+    fee,
+    winner_payout,
+    status,
+    moves,
+    current_turn,
+    turn_started_at,
+    updated_at
+  )
+  values (
+    v_code,
+    v_uid,
+    coalesce(v_profile.username, 'Nwa'),
+    p_stake,
+    v_pot,
+    v_fee,
+    v_payout,
+    'waiting',
+    '[]'::jsonb,
+    1,
+    now(),
+    now()
+  )
+  returning * into v_room;
+
+  return jsonb_build_object(
+    'room', to_jsonb(v_room),
+    'new_balance', v_new_balance
+  );
+end;
+$$;
+
+revoke execute on function public.create_room(integer, text) from public, anon;
+grant execute on function public.create_room(integer, text) to authenticated;
+
+-- 5. RPC: join_room_by_code(p_code)
+-- Normalizasyon kòd la, verifikasyon chanm plen/fèmen, debi atomik miz dezyèm jwè a (san doub debi).
+create or replace function public.join_room_by_code(
+  p_code text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_code text;
+  v_room public.rooms%rowtype;
+  v_profile public.profiles%rowtype;
+  v_new_balance integer;
+  v_pot integer;
+  v_fee integer;
+  v_payout integer;
+begin
+  if v_uid is null then
+    raise exception 'Ou dwe konekte anvan ou antre nan yon chanm.';
+  end if;
+
+  v_code := upper(regexp_replace(trim(coalesce(p_code, '')), '\s+', '', 'g'));
+  if length(v_code) < 4 then
+    raise exception 'Kòd chanm nan dwe gen omwen 4 karaktè.';
+  end if;
+
+  select * into v_room
+  from public.rooms
+  where upper(regexp_replace(trim(code), '\s+', '', 'g')) = v_code
+  for update;
+
+  if not found then
+    raise exception 'Nou pa jwenn chanm sa a. Verifye kòd la oswa kreye yon nouvo chanm.';
+  end if;
+
+  -- Si host la oswa guest la ap rekonekte nan pwòp chanm li, pa retire miz la ankò
+  if v_room.host_id = v_uid or v_room.guest_id = v_uid then
+    select balance into v_new_balance from public.profiles where id = v_uid;
+    return jsonb_build_object(
+      'room', to_jsonb(v_room),
+      'new_balance', v_new_balance,
+      'rejoined', true
+    );
+  end if;
+
+  if v_room.guest_id is not null then
+    raise exception 'Chanm sa a deja plen (2 jwè).';
+  end if;
+
+  if v_room.status <> 'waiting' then
+    raise exception 'Pati nan chanm sa a deja kòmanse oswa fini.';
+  end if;
+
+  select * into v_profile
+  from public.profiles
+  where id = v_uid
+  for update;
+
+  if not found then
+    raise exception 'Pwofil ou pa jwenn. Tanpri rekonekte.';
+  end if;
+
+  if v_profile.balance < v_room.stake then
+    raise exception 'Chanm sa a mande % HTG, men balans ou se % HTG.', v_room.stake, v_profile.balance;
+  end if;
+
+  v_pot := v_room.stake * 2;
+  v_fee := round(v_pot * 0.10);
+  v_payout := v_pot - v_fee;
+
+  update public.profiles
+  set balance = balance - v_room.stake
+  where id = v_uid
+  returning balance into v_new_balance;
+
+  update public.rooms
+  set guest_id = v_uid,
+      guest_username = coalesce(v_profile.username, 'Wouj'),
+      pot = v_pot,
+      fee = v_fee,
+      winner_payout = v_payout,
+      status = 'playing',
+      current_turn = 1,
+      turn_started_at = now(),
+      updated_at = now()
+  where id = v_room.id
+  returning * into v_room;
+
+  return jsonb_build_object(
+    'room', to_jsonb(v_room),
+    'new_balance', v_new_balance,
+    'rejoined', false
+  );
+end;
+$$;
+
+revoke execute on function public.join_room_by_code(text) from public, anon;
+grant execute on function public.join_room_by_code(text) to authenticated;
+
+-- 6. RPC: cancel_waiting_room(p_room_id)
+-- Ranbouse miz host la yon sèl fwa si okenn advèsè poko antre.
+create or replace function public.cancel_waiting_room(
+  p_room_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_room public.rooms%rowtype;
+  v_new_balance integer;
+begin
+  if v_uid is null then
+    raise exception 'Ou dwe konekte pou anile chanm sa a.';
+  end if;
+
+  select * into v_room
+  from public.rooms
+  where id = p_room_id
+  for update;
+
+  if not found then
+    raise exception 'Chanm nan pa egziste.';
+  end if;
+
+  if v_room.host_id is distinct from v_uid then
+    raise exception 'Sèlman moun ki kreye chanm nan ki ka anile li.';
+  end if;
+
+  if v_room.status = 'finished' then
+    select balance into v_new_balance from public.profiles where id = v_uid;
+    return jsonb_build_object(
+      'status', 'already_cancelled',
+      'refunded', 0,
+      'new_balance', v_new_balance
+    );
+  end if;
+
+  if v_room.status <> 'waiting' or v_room.guest_id is not null then
+    raise exception 'Ou pa ka anile chanm sa a paske yon advèsè deja antre.';
+  end if;
+
+  update public.profiles
+  set balance = balance + v_room.stake
+  where id = v_uid
+  returning balance into v_new_balance;
+
+  update public.rooms
+  set status = 'finished',
+      winner_id = null,
+      updated_at = now()
+  where id = p_room_id;
+
+  return jsonb_build_object(
+    'status', 'cancelled',
+    'refunded', v_room.stake,
+    'new_balance', v_new_balance
+  );
+end;
+$$;
+
+revoke execute on function public.cancel_waiting_room(uuid) from public, anon;
+grant execute on function public.cancel_waiting_room(uuid) to authenticated;
+
+-- 7. RPC: finish_match(p_room_id, p_winner_id)
+-- Piske miz tou de jwè yo deja bloke nan create_room / join_room_by_code:
+--   - Viktwa: kredite ganyan an 90% pòt la sèlman (frè Tizè 10%, zero doub kredi/debi).
+--   - Egalite: ranbouse chak jwè miz li.
 create or replace function public.finish_match(
   p_room_id uuid,
   p_winner_id uuid
@@ -109,11 +403,16 @@ security definer
 set search_path = public
 as $$
 declare
+  v_uid uuid := auth.uid();
   v_room public.rooms%rowtype;
   v_pot integer;
   v_fee integer;
   v_payout integer;
 begin
+  if v_uid is null then
+    raise exception 'Ou dwe konekte pou fini match sa a.';
+  end if;
+
   select * into v_room
   from public.rooms
   where id = p_room_id
@@ -124,10 +423,13 @@ begin
   end if;
 
   if v_room.status = 'finished' then
-    return jsonb_build_object('status', 'already_finished', 'winner_id', v_room.winner_id);
+    return jsonb_build_object(
+      'status', 'already_finished',
+      'winner_id', v_room.winner_id
+    );
   end if;
 
-  if auth.uid() is distinct from v_room.host_id and auth.uid() is distinct from v_room.guest_id then
+  if v_uid is distinct from v_room.host_id and v_uid is distinct from v_room.guest_id then
     raise exception 'Ou pa gen otorizasyon pou fini chanm sa a.';
   end if;
 
@@ -135,23 +437,21 @@ begin
   v_fee := round(v_pot * 0.10);
   v_payout := v_pot - v_fee;
 
-  if p_winner_id is null then
-    -- Egalite: okenn chanjman sou balans si miz la pa te rezève davans
-    null;
+  if v_room.status = 'waiting' and v_room.guest_id is null then
+    -- Chanm poko gen advèsè: ranbouse sèlman host la
+    update public.profiles set balance = balance + v_room.stake where id = v_room.host_id;
+  elsif p_winner_id is null then
+    -- Egalite: ranbouse miz tou de jwè yo
+    update public.profiles set balance = balance + v_room.stake where id = v_room.host_id;
+    if v_room.guest_id is not null then
+      update public.profiles set balance = balance + v_room.stake where id = v_room.guest_id;
+    end if;
   else
     if p_winner_id is distinct from v_room.host_id and p_winner_id is distinct from v_room.guest_id then
       raise exception 'Ganyan an pa nan chanm sa a.';
     end if;
-    -- Retranche miz pèdan an epi bay ganyan an pwofi nèt li (90% pòt la - miz li)
-    if p_winner_id = v_room.host_id then
-      update public.profiles set balance = balance + (v_payout - v_room.stake) where id = v_room.host_id;
-      if v_room.guest_id is not null then
-        update public.profiles set balance = greatest(0, balance - v_room.stake) where id = v_room.guest_id;
-      end if;
-    else
-      update public.profiles set balance = balance + (v_payout - v_room.stake) where id = v_room.guest_id;
-      update public.profiles set balance = greatest(0, balance - v_room.stake) where id = v_room.host_id;
-    end if;
+    -- Kredite ganyan an peman nèt 90% pòt la (miz la te deja retire nan escrow)
+    update public.profiles set balance = balance + v_payout where id = p_winner_id;
   end if;
 
   update public.rooms
@@ -173,7 +473,10 @@ begin
 end;
 $$;
 
--- 5. RPC: approve_deposit(p_tx_id)
+revoke execute on function public.finish_match(uuid, uuid) from public, anon;
+grant execute on function public.finish_match(uuid, uuid) to authenticated;
+
+-- 8. RPC: approve_deposit(p_tx_id)
 -- Sèlman admin ka apwouve yon depo MonCash / NatCash epi ajoute montan an sou balans lan.
 create or replace function public.approve_deposit(p_tx_id uuid)
 returns jsonb
@@ -226,3 +529,6 @@ begin
   );
 end;
 $$;
+
+-- Rechaje kach schema Supabase/PostgREST imedyatman
+notify pgrst, 'reload schema';

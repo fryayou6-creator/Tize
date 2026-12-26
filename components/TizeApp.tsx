@@ -38,12 +38,15 @@ import { supabase } from '@/lib/supabase';
 import { useTurnTimer } from '@/hooks/useTurnTimer';
 import {
   appendSupabaseMove,
+  cancelSupabaseRoom,
   createSupabaseRoom,
   fetchMySupabaseTransactions,
   fetchProfileById,
+  fetchSupabaseRoomByCode,
   finishSupabaseMatch,
   joinSupabaseRoom,
   loadOrCreateProfile,
+  normalizeRoomCode,
   signOutAccount,
   submitSupabaseTransaction,
   subscribeToSupabaseRoom,
@@ -428,13 +431,14 @@ export default function TizeApp() {
             : roomSnapshot.guest_id;
         const rpcRes = await finishSupabaseMatch(roomSnapshot.id, winnerId);
         if (!rpcRes.ok) {
+          finishCalledForRoomRef.current = null;
           showErrorToast(
             rpcRes.error || 'Nou pa rive finalize rezilta pari a sou sèvè a.'
           );
         }
-        const currProfile = profileRef.current;
-        if (currProfile) {
-          await refreshProfileAndTransactions(currProfile.id, currProfile.email);
+        const latestProfile = profileRef.current;
+        if (latestProfile) {
+          await refreshProfileAndTransactions(latestProfile.id, latestProfile.email);
         }
       }
 
@@ -639,9 +643,18 @@ export default function TizeApp() {
 
   const handleCreateOnlineRoom = useCallback(
     async (betAmount: number): Promise<{ error?: string }> => {
-      const currProfile = profileRef.current;
+      const currProfile = requireAuth(
+        'Konekte oswa kreye yon kont anvan ou kreye yon chanm.'
+      );
       if (!currProfile) {
+        setShowOnlineModal(false);
         return { error: 'Ou dwe konekte anvan ou kreye yon chanm.' };
+      }
+
+      if (betAmount < 250 || betAmount > currProfile.balance) {
+        return {
+          error: `Miz la dwe ant 250 HTG ak ${formatHTG(currProfile.balance)}.`,
+        };
       }
 
       setOnlineBusy(true);
@@ -652,27 +665,49 @@ export default function TizeApp() {
         return { error: res.error || 'Nou pa rive kreye chanm nan.' };
       }
 
+      if (typeof res.newBalance === 'number') {
+        setProfile((prev) =>
+          prev ? { ...prev, balance: res.newBalance! } : prev
+        );
+      }
+      void refreshProfileAndTransactions(currProfile.id, currProfile.email);
+
       playClickSound(prefsRef.current.soundEnabled);
       setActiveRoom(res.room);
       return {};
     },
-    []
+    [requireAuth, refreshProfileAndTransactions]
   );
 
   const handleJoinOnlineRoom = useCallback(
     async (code: string): Promise<{ error?: string }> => {
-      const currProfile = profileRef.current;
+      const currProfile = requireAuth(
+        'Konekte oswa kreye yon kont anvan ou antre nan yon chanm.'
+      );
       if (!currProfile) {
+        setShowOnlineModal(false);
         return { error: 'Ou dwe konekte anvan ou antre nan yon chanm.' };
       }
 
+      const normalizedCode = normalizeRoomCode(code);
+      if (normalizedCode.length < 4) {
+        return { error: 'Kòd chanm nan dwe gen omwen 4 karaktè.' };
+      }
+
       setOnlineBusy(true);
-      const res = await joinSupabaseRoom(code, currProfile);
+      const res = await joinSupabaseRoom(normalizedCode, currProfile);
       setOnlineBusy(false);
 
       if (res.error || !res.room) {
         return { error: res.error || 'Nou pa ka antre nan chanm sa a.' };
       }
+
+      if (typeof res.newBalance === 'number') {
+        setProfile((prev) =>
+          prev ? { ...prev, balance: res.newBalance! } : prev
+        );
+      }
+      void refreshProfileAndTransactions(currProfile.id, currProfile.email);
 
       playClickSound(prefsRef.current.soundEnabled);
       const myColor: Player = res.room.host_id === currProfile.id ? 1 : 2;
@@ -684,13 +719,36 @@ export default function TizeApp() {
 
       return {};
     },
-    [enterOnlineMatch]
+    [requireAuth, enterOnlineMatch, refreshProfileAndTransactions]
   );
 
-  const handleCancelWaitingRoom = useCallback(() => {
+  const handleCancelWaitingRoom = useCallback(async () => {
+    const roomSnap = activeRoomRef.current;
+    const currProfile = profileRef.current;
+
+    if (roomSnap && roomSnap.status === 'waiting' && currProfile) {
+      setOnlineBusy(true);
+      const res = await cancelSupabaseRoom(roomSnap.id);
+      setOnlineBusy(false);
+
+      if (!res.ok) {
+        showErrorToast(
+          res.error || 'Nou pa rive anile chanm datant lan. Eseye ankò.'
+        );
+        return;
+      }
+
+      if (typeof res.newBalance === 'number') {
+        setProfile((prev) =>
+          prev ? { ...prev, balance: res.newBalance! } : prev
+        );
+      }
+      await refreshProfileAndTransactions(currProfile.id, currProfile.email);
+    }
+
     setActiveRoom(null);
     setShowOnlineModal(false);
-  }, []);
+  }, [refreshProfileAndTransactions, showErrorToast]);
 
   // Apply a move (local, bot, or synced online move)
   const applyMove = useCallback(
@@ -767,12 +825,9 @@ export default function TizeApp() {
     [mode, difficulty, stake, playerColor, recordMatchAndSettle, showErrorToast]
   );
 
-  // Real-time Supabase channel subscription on rooms table filtered by code
-  const activeRoomCode = activeRoom?.code ?? null;
-  useEffect(() => {
-    if (!activeRoomCode) return;
-
-    const unsubscribe = subscribeToSupabaseRoom(activeRoomCode, (updated) => {
+  // Shared handler for Realtime updates and waiting-room fallback polling
+  const handleRemoteRoomUpdate = useCallback(
+    (updated: SupabaseRoom) => {
       setActiveRoom(updated);
       const currProfile = profileRef.current;
       if (!currProfile) return;
@@ -789,12 +844,64 @@ export default function TizeApp() {
         return;
       }
 
-      // Sync incoming opponent moves live
+      // If waiting room was cancelled remotely, clear it cleanly
+      if (updated.status === 'finished' && showOnlineModal && screen !== 'playing') {
+        void refreshProfileAndTransactions(currProfile.id, currProfile.email);
+        setActiveRoom(null);
+        return;
+      }
+
+      // Sync incoming opponent moves live (supports single or batched catch-up moves)
       if (screen === 'playing' && mode === 'bet_online') {
         if (updated.moves.length > movesRef.current.length) {
-          const latest = updated.moves[updated.moves.length - 1];
-          if (latest && latest.player !== myColor) {
-            applyMove(latest.row, latest.col, latest.player, false);
+          const missing = updated.moves.slice(movesRef.current.length);
+          if (missing.length === 1) {
+            const latest = missing[0];
+            if (latest && latest.player !== myColor) {
+              applyMove(latest.row, latest.col, latest.player, false);
+            }
+          } else {
+            const syncedBoard = createEmptyBoard();
+            const syncedMoves: MoveRecord[] = [];
+            for (const m of updated.moves) {
+              if (m.row >= 0 && m.row < 50 && m.col >= 0 && m.col < 50) {
+                syncedBoard[m.row * 50 + m.col] = m.player;
+                syncedMoves.push({
+                  row: m.row,
+                  col: m.col,
+                  player: m.player,
+                  moveNumber: m.moveNumber || syncedMoves.length + 1,
+                });
+              }
+            }
+            setBoard(syncedBoard);
+            setMoves(syncedMoves);
+            const lastSynced = syncedMoves[syncedMoves.length - 1];
+            const winCheck = lastSynced
+              ? checkWinAtMove(
+                  syncedBoard,
+                  lastSynced.row,
+                  lastSynced.col,
+                  lastSynced.player
+                )
+              : null;
+            if (winCheck && !outcomeRef.current) {
+              void recordMatchAndSettle(
+                winCheck.winner,
+                winCheck.line,
+                'bet_online',
+                'hard',
+                updated.stake,
+                myColor,
+                syncedMoves.length,
+                updated,
+                false
+              );
+            } else {
+              setCurrentPlayer(
+                updated.current_turn || (syncedMoves.length % 2 === 0 ? 1 : 2)
+              );
+            }
           }
         }
 
@@ -822,19 +929,50 @@ export default function TizeApp() {
           void refreshProfileAndTransactions(currProfile.id, currProfile.email);
         }
       }
-    });
+    },
+    [
+      showOnlineModal,
+      screen,
+      mode,
+      enterOnlineMatch,
+      applyMove,
+      refreshProfileAndTransactions,
+      recordMatchAndSettle,
+    ]
+  );
 
-    return unsubscribe;
-  }, [
-    activeRoomCode,
-    showOnlineModal,
-    screen,
-    mode,
-    enterOnlineMatch,
-    applyMove,
-    refreshProfileAndTransactions,
-    recordMatchAndSettle,
-  ]);
+  // Real-time Supabase channel subscription on rooms table filtered by code
+  const activeRoomCode = activeRoom?.code ?? null;
+  const activeRoomStatus = activeRoom?.status ?? null;
+
+  useEffect(() => {
+    if (!activeRoomCode) return;
+    return subscribeToSupabaseRoom(activeRoomCode, handleRemoteRoomUpdate);
+  }, [activeRoomCode, handleRemoteRoomUpdate]);
+
+  // Lightweight fallback polling while waiting in lobby so both phones start reliably
+  // even if a mobile Realtime event is delayed or reconnects.
+  useEffect(() => {
+    if (!activeRoomCode || activeRoomStatus !== 'waiting') return;
+    let cancelled = false;
+
+    const poll = async () => {
+      const { room } = await fetchSupabaseRoomByCode(activeRoomCode);
+      if (cancelled || !room) return;
+      if (room.status !== 'waiting' || room.guest_id) {
+        handleRemoteRoomUpdate(room);
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void poll();
+    }, 3000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [activeRoomCode, activeRoomStatus, handleRemoteRoomUpdate]);
 
   const isBotMatchActive =
     screen === 'playing' &&

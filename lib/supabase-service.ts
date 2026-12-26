@@ -187,8 +187,52 @@ export async function loadOrCreateProfile(
 }
 
 // =========================================================================
-// REAL-TIME ONLINE BETTING ROOMS (rooms table)
+// REAL-TIME ONLINE BETTING ROOMS (rooms table + atomic RPCs)
 // =========================================================================
+
+export function normalizeRoomCode(code: string): string {
+  return code.trim().replace(/\s+/g, '').toUpperCase();
+}
+
+function formatRoomRpcError(
+  error: { code?: string; message?: string } | null | undefined,
+  rpcName: string,
+  fallbackMsg: string
+): string {
+  const raw = error?.message || '';
+  const lower = raw.toLowerCase();
+
+  if (
+    error?.code === 'PGRST202' ||
+    error?.code === '42883' ||
+    lower.includes('could not find the function')
+  ) {
+    return `Fonksyon Supabase "${rpcName}" poko kreye nan baz done a. Tanpri kouri script supabase/schema.sql la nan Supabase SQL Editor.`;
+  }
+
+  if (
+    lower.includes("could not find the 'fee' column") ||
+    lower.includes("could not find the 'winner_payout' column") ||
+    lower.includes("could not find the 'pot' column")
+  ) {
+    return `Estrikti tab "rooms" nan Supabase bezwen mete ajou. Tanpri kouri migrasyon supabase/schema.sql la nan Supabase SQL Editor.`;
+  }
+
+  if (error?.code === 'PGRST301' || lower.includes('jwt') || lower.includes('not authenticated')) {
+    return 'Sesyon ou ekspire. Tanpri rekonekte anvan ou kontinye.';
+  }
+
+  return raw || fallbackMsg;
+}
+
+function extractRpcNumber(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const parsed = Number(val);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
 
 function normalizeRoomRow(row: Record<string, unknown>): SupabaseRoom {
   const rawMoves = Array.isArray(row.moves) ? row.moves : [];
@@ -212,17 +256,23 @@ function normalizeRoomRow(row: Record<string, unknown>): SupabaseRoom {
   const status: 'waiting' | 'playing' | 'finished' =
     statusVal === 'playing' || statusVal === 'finished' ? statusVal : 'waiting';
 
+  const stake = Number(row.stake ?? MIN_BET);
+  const breakdown = computeBetBreakdown(stake, true);
+  const rawPot = extractRpcNumber(row.pot);
+  const rawFee = extractRpcNumber(row.fee);
+  const rawPayout = extractRpcNumber(row.winner_payout);
+
   return {
     id: String(row.id),
-    code: String(row.code || '').toUpperCase(),
+    code: normalizeRoomCode(String(row.code || '')),
     host_id: String(row.host_id),
     guest_id: row.guest_id ? String(row.guest_id) : null,
     host_username: String(row.host_username || 'Nwa'),
     guest_username: row.guest_username ? String(row.guest_username) : null,
-    stake: Number(row.stake ?? MIN_BET),
-    pot: Number(row.pot ?? Number(row.stake ?? MIN_BET) * 2),
-    fee: Number(row.fee ?? 0),
-    winner_payout: Number(row.winner_payout ?? 0),
+    stake: breakdown.stake,
+    pot: rawPot !== null && rawPot > 0 ? rawPot : breakdown.pot,
+    fee: rawFee !== null && rawFee > 0 ? rawFee : breakdown.fee,
+    winner_payout: rawPayout !== null && rawPayout > 0 ? rawPayout : breakdown.winnerPayout,
     status,
     moves,
     current_turn: Number(row.current_turn) === 2 ? 2 : 1,
@@ -233,10 +283,41 @@ function normalizeRoomRow(row: Record<string, unknown>): SupabaseRoom {
   };
 }
 
+function parseRoomRpcResponse(data: unknown): {
+  room: SupabaseRoom | null;
+  newBalance: number | null;
+  rejoined?: boolean;
+} {
+  if (!data || typeof data !== 'object') {
+    return { room: null, newBalance: null };
+  }
+  const rec = data as Record<string, unknown>;
+  const newBalance = extractRpcNumber(rec.new_balance ?? rec.balance);
+  const rejoined = typeof rec.rejoined === 'boolean' ? rec.rejoined : undefined;
+
+  if (rec.room && typeof rec.room === 'object') {
+    return {
+      room: normalizeRoomRow(rec.room as Record<string, unknown>),
+      newBalance,
+      rejoined,
+    };
+  }
+
+  if (rec.id && rec.code) {
+    return {
+      room: normalizeRoomRow(rec),
+      newBalance,
+      rejoined,
+    };
+  }
+
+  return { room: null, newBalance, rejoined };
+}
+
 export async function createSupabaseRoom(
   profile: UserProfile,
   stake: number
-): Promise<{ room: SupabaseRoom | null; error?: string }> {
+): Promise<{ room: SupabaseRoom | null; newBalance?: number | null; error?: string }> {
   if (!supabase) return { room: null, error: SUPABASE_MISSING_CONFIG_MSG };
 
   const safeStake = Math.floor(stake);
@@ -247,112 +328,144 @@ export async function createSupabaseRoom(
     return { room: null, error: 'Ou pa gen ase kòb nan balans ou pou miz sa a.' };
   }
 
-  const breakdown = computeBetBreakdown(safeStake, true);
-  const code = generateRoomCode();
+  let lastError: { code?: string; message?: string } | null = null;
 
-  const { data, error } = await supabase
-    .from('rooms')
-    .insert({
-      code,
-      host_id: profile.id,
-      host_username: profile.username,
-      stake: breakdown.stake,
-      pot: breakdown.pot,
-      fee: breakdown.fee,
-      winner_payout: breakdown.winnerPayout,
-      status: 'waiting',
-      moves: [],
-      current_turn: 1,
-    })
-    .select('*')
-    .single();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const code = generateRoomCode();
+    const { data, error } = await supabase.rpc('create_room', {
+      p_stake: safeStake,
+      p_code: code,
+    });
 
-  if (error || !data) {
-    return {
-      room: null,
-      error: error?.message || 'Nou pa rive kreye chanm nan sou sèvè a.',
-    };
+    if (!error) {
+      const parsed = parseRoomRpcResponse(data);
+      if (parsed.room) {
+        return { room: parsed.room, newBalance: parsed.newBalance };
+      }
+      console.error('[Tizè create_room] Repons RPC pa gen chanm valid:', data);
+      return {
+        room: null,
+        error: 'Sèvè a pa retounen enfòmasyon chanm nan. Eseye ankò.',
+      };
+    }
+
+    lastError = error;
+    // Retry only on unique room code collision
+    if (error.code === '23505') {
+      continue;
+    }
+    break;
   }
 
-  return { room: normalizeRoomRow(data as Record<string, unknown>) };
+  console.error('[Tizè create_room] Erè RPC:', lastError);
+  return {
+    room: null,
+    error: formatRoomRpcError(
+      lastError,
+      'create_room',
+      'Nou pa rive kreye chanm nan sou sèvè a.'
+    ),
+  };
 }
 
 export async function joinSupabaseRoom(
   code: string,
-  profile: UserProfile
-): Promise<{ room: SupabaseRoom | null; error?: string }> {
+  _profile: UserProfile
+): Promise<{
+  room: SupabaseRoom | null;
+  newBalance?: number | null;
+  rejoined?: boolean;
+  error?: string;
+}> {
   if (!supabase) return { room: null, error: SUPABASE_MISSING_CONFIG_MSG };
 
-  const normalized = code.trim().toUpperCase();
+  const normalized = normalizeRoomCode(code);
   if (normalized.length < 4) {
     return { room: null, error: 'Kòd chanm nan dwe gen omwen 4 karaktè.' };
   }
 
-  const { data: found, error: findError } = await supabase
+  const { data, error } = await supabase.rpc('join_room_by_code', {
+    p_code: normalized,
+  });
+
+  if (error) {
+    console.error('[Tizè join_room_by_code] Erè RPC:', error);
+    return {
+      room: null,
+      error: formatRoomRpcError(
+        error,
+        'join_room_by_code',
+        'Nou pa rive antre nan chanm nan. Verifye kòd la epi eseye ankò.'
+      ),
+    };
+  }
+
+  const parsed = parseRoomRpcResponse(data);
+  if (!parsed.room) {
+    console.error('[Tizè join_room_by_code] Repons RPC pa gen chanm valid:', data);
+    return {
+      room: null,
+      error: 'Nou pa rive li enfòmasyon chanm nan. Eseye ankò.',
+    };
+  }
+
+  return {
+    room: parsed.room,
+    newBalance: parsed.newBalance,
+    rejoined: parsed.rejoined,
+  };
+}
+
+export async function cancelSupabaseRoom(
+  roomId: string
+): Promise<{ ok: boolean; newBalance?: number | null; error?: string }> {
+  if (!supabase) return { ok: false, error: SUPABASE_MISSING_CONFIG_MSG };
+
+  const { data, error } = await supabase.rpc('cancel_waiting_room', {
+    p_room_id: roomId,
+  });
+
+  if (error) {
+    console.error('[Tizè cancel_waiting_room] Erè RPC:', error);
+    return {
+      ok: false,
+      error: formatRoomRpcError(
+        error,
+        'cancel_waiting_room',
+        'Nou pa rive anile chanm datant lan.'
+      ),
+    };
+  }
+
+  const newBalance =
+    data && typeof data === 'object'
+      ? extractRpcNumber((data as Record<string, unknown>).new_balance)
+      : null;
+
+  return { ok: true, newBalance };
+}
+
+export async function fetchSupabaseRoomByCode(
+  code: string
+): Promise<{ room: SupabaseRoom | null; error?: string }> {
+  if (!supabase) return { room: null, error: SUPABASE_MISSING_CONFIG_MSG };
+
+  const normalized = normalizeRoomCode(code);
+  if (normalized.length < 4) return { room: null };
+
+  const { data, error } = await supabase
     .from('rooms')
     .select('*')
     .eq('code', normalized)
     .maybeSingle();
 
-  if (findError) {
-    return { room: null, error: findError.message };
+  if (error) {
+    console.error('[Tizè fetchSupabaseRoomByCode] Erè:', error);
+    return { room: null, error: error.message };
   }
 
-  if (!found) {
-    return {
-      room: null,
-      error: 'Nou pa jwenn chanm sa a. Verifye kòd la oswa kreye yon nouvo chanm.',
-    };
-  }
-
-  const existing = normalizeRoomRow(found as Record<string, unknown>);
-
-  // Host rejoining own room
-  if (existing.host_id === profile.id) {
-    return { room: existing };
-  }
-
-  // Guest rejoining own room
-  if (existing.guest_id === profile.id) {
-    return { room: existing };
-  }
-
-  if (existing.guest_id && existing.guest_id !== profile.id) {
-    return { room: null, error: 'Chanm sa a deja plen (2 jwè).' };
-  }
-
-  if (existing.status !== 'waiting') {
-    return { room: null, error: 'Pati nan chanm sa a deja kòmanse oswa fini.' };
-  }
-
-  if (existing.stake > profile.balance) {
-    return {
-      room: null,
-      error: `Chanm sa a mande ${existing.stake} HTG, men balans ou se ${profile.balance} HTG.`,
-    };
-  }
-
-  const { data: updated, error: updateError } = await supabase
-    .from('rooms')
-    .update({
-      guest_id: profile.id,
-      guest_username: profile.username,
-      status: 'playing',
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', existing.id)
-    .is('guest_id', null)
-    .select('*')
-    .single();
-
-  if (updateError || !updated) {
-    return {
-      room: null,
-      error: 'Nou pa rive antre nan chanm nan. Petèt yon lòt jwè deja pran plas la.',
-    };
-  }
-
-  return { room: normalizeRoomRow(updated as Record<string, unknown>) };
+  if (!data) return { room: null };
+  return { room: normalizeRoomRow(data as Record<string, unknown>) };
 }
 
 export async function appendSupabaseMove(
@@ -362,16 +475,36 @@ export async function appendSupabaseMove(
 ): Promise<{ ok: boolean; error?: string }> {
   if (!supabase) return { ok: false, error: SUPABASE_MISSING_CONFIG_MSG };
 
+  const nowIso = new Date().toISOString();
   const { error } = await supabase
     .from('rooms')
     .update({
       moves: nextMoves,
       current_turn: nextTurn,
-      updated_at: new Date().toISOString(),
+      turn_started_at: nowIso,
+      updated_at: nowIso,
     })
     .eq('id', roomId);
 
   if (error) {
+    const lower = (error.message || '').toLowerCase();
+    // Fallback if turn_started_at column hasn't been added yet
+    if (lower.includes('turn_started_at')) {
+      const { error: retryError } = await supabase
+        .from('rooms')
+        .update({
+          moves: nextMoves,
+          current_turn: nextTurn,
+          updated_at: nowIso,
+        })
+        .eq('id', roomId);
+      if (retryError) {
+        console.error('[Tizè appendSupabaseMove retry] Erè:', retryError);
+        return { ok: false, error: retryError.message };
+      }
+      return { ok: true };
+    }
+    console.error('[Tizè appendSupabaseMove] Erè:', error);
     return { ok: false, error: error.message };
   }
 
@@ -390,7 +523,15 @@ export async function finishSupabaseMatch(
   });
 
   if (error) {
-    return { ok: false, error: error.message };
+    console.error('[Tizè finish_match] Erè RPC:', error);
+    return {
+      ok: false,
+      error: formatRoomRpcError(
+        error,
+        'finish_match',
+        'Nou pa rive finalize rezilta pari a sou sèvè a.'
+      ),
+    };
   }
 
   return { ok: true };
@@ -401,7 +542,7 @@ export function subscribeToSupabaseRoom(
   onRoomEvent: (room: SupabaseRoom) => void
 ): () => void {
   if (!supabase) return () => {};
-  const normalized = code.trim().toUpperCase();
+  const normalized = normalizeRoomCode(code);
 
   const channel = supabase
     .channel(`tize-room-${normalized}`)

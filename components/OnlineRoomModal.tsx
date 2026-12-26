@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { AlertCircle, Check, Copy, Loader2, LogIn, X } from 'lucide-react';
+import { computeBetBreakdown } from '@/lib/gomoku-core';
 import { isSupabaseConfigured, SUPABASE_MISSING_CONFIG_MSG } from '@/lib/supabase';
 import { formatHTG, MIN_BET, SupabaseRoom, UserProfile } from '@/lib/types';
 
@@ -38,12 +39,19 @@ export default function OnlineRoomModal({
   const [copied, setCopied] = useState(false);
 
   const parsedStake = Math.floor(Number(stakeText));
-  const pot = Number.isFinite(parsedStake) && parsedStake > 0 ? parsedStake * 2 : 0;
-  const fee = Math.round(pot * 0.1);
-  const winnerPayout = pot - fee;
+  const breakdown = computeBetBreakdown(
+    Number.isFinite(parsedStake) && parsedStake > 0 ? parsedStake : 0,
+    true
+  );
+  const { pot, fee, winnerPayout } = breakdown;
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!profile) {
+      onClose();
+      onOpenAuth();
+      return;
+    }
     if (!Number.isFinite(parsedStake) || parsedStake < MIN_BET) {
       setError(`Miz minimòm nan se ${formatHTG(MIN_BET)}.`);
       return;
@@ -59,8 +67,18 @@ export default function OnlineRoomModal({
 
   const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!profile) {
+      onClose();
+      onOpenAuth();
+      return;
+    }
+    const normalizedCode = roomCodeInput.trim().replace(/\s+/g, '').toUpperCase();
+    if (normalizedCode.length < 4) {
+      setError('Kòd chanm nan dwe gen omwen 4 karaktè.');
+      return;
+    }
     setError('');
-    const result = await onJoinRoom(roomCodeInput.trim().toUpperCase());
+    const result = await onJoinRoom(normalizedCode);
     if (result.error) {
       setError(result.error);
     }
@@ -207,10 +225,12 @@ export default function OnlineRoomModal({
 
             <button
               type="button"
+              disabled={busy}
               onClick={onCancelWaitingRoom}
-              className="w-full h-11 rounded-xl bg-transparent hover:bg-white/5 border border-white/15 text-sm font-semibold text-[#a1a1aa] hover:text-white transition"
+              className="w-full h-11 flex items-center justify-center gap-2 rounded-xl bg-transparent hover:bg-white/5 border border-white/15 text-sm font-semibold text-[#a1a1aa] hover:text-white disabled:opacity-50 transition"
             >
-              Fèmen chanm datant lan
+              {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>Fèmen chanm datant lan (ranbouse miz)</span>
             </button>
           </div>
         ) : (
@@ -332,10 +352,12 @@ export default function OnlineRoomModal({
                   <input
                     id="join-code"
                     type="text"
-                    maxLength={8}
+                    maxLength={12}
                     value={roomCodeInput}
                     onChange={(e) => {
-                      setRoomCodeInput(e.target.value.toUpperCase());
+                      setRoomCodeInput(
+                        e.target.value.replace(/\s+/g, '').toUpperCase()
+                      );
                       setError('');
                     }}
                     placeholder="EGZANP: TZ4821"
