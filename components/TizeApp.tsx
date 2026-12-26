@@ -36,7 +36,7 @@ import {
 } from '@/lib/storage';
 import { supabase } from '@/lib/supabase';
 import { useTurnTimer } from '@/hooks/useTurnTimer';
-
+import {
   appendSupabaseMove,
   createSupabaseRoom,
   fetchMySupabaseTransactions,
@@ -83,6 +83,31 @@ import WalletModal from './WalletModal';
 type ActiveConfirm = {
   action: 'restart' | 'menu';
 } | null;
+
+function parseRpcBalance(rpcData: unknown): number | null {
+  if (typeof rpcData === 'number' && Number.isFinite(rpcData)) {
+    return rpcData;
+  }
+  if (typeof rpcData === 'string' && rpcData.trim() !== '') {
+    const parsed = Number(rpcData);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  if (Array.isArray(rpcData) && rpcData.length > 0) {
+    return parseRpcBalance(rpcData[0]);
+  }
+  if (rpcData && typeof rpcData === 'object') {
+    const rec = rpcData as Record<string, unknown>;
+    const candidate =
+      rec.balance ??
+      rec.new_balance ??
+      rec.updated_balance ??
+      rec.settle_bet_bot_match;
+    if (candidate !== undefined) {
+      return parseRpcBalance(candidate);
+    }
+  }
+  return null;
+}
 
 export default function TizeApp() {
   // Persisted local state (Free / Bot demo mode)
@@ -140,8 +165,8 @@ export default function TizeApp() {
   const finishCalledForRoomRef = useRef<string | null>(null);
   const betBotSettledRef = useRef<boolean>(false);
 
-  // Authoritative balance: Supabase profile balance when signed in, localStorage demo otherwise
-  const displayBalance = profile ? profile.balance : localBalance;
+  // Authoritative balance: Supabase profile balance when signed in; 0 when signed out (no guest demo balance)
+  const displayBalance = profile ? profile.balance : 0;
 
   useEffect(() => {
     boardRef.current = board;
@@ -157,17 +182,40 @@ export default function TizeApp() {
     setToastError(msg);
     window.setTimeout(() => {
       setToastError((curr) => (curr === msg ? null : curr));
-    }, 5000);
+    }, 6000);
   }, []);
 
-  const refreshProfileAndTransactions = useCallback(async (userId: string, email?: string) => {
-    const fresh = await fetchProfileById(userId, email);
-    if (fresh) {
-      setProfile(fresh);
-    }
-    const txs = await fetchMySupabaseTransactions(userId);
-    setRemoteTransactions(txs);
-  }, []);
+  const requireAuth = useCallback(
+    (reason?: string): UserProfile | null => {
+      const currProfile = profileRef.current;
+      if (!supabase || !currProfile) {
+        if (reason) {
+          showErrorToast(reason);
+        }
+        setShowAuth(true);
+        return null;
+      }
+      return currProfile;
+    },
+    [showErrorToast]
+  );
+
+  const refreshProfileAndTransactions = useCallback(
+    async (userId: string, email?: string) => {
+      const fresh = await fetchProfileById(userId, email);
+      if (fresh) {
+        setProfile(fresh);
+      } else {
+        console.error('[Tizè] Pa ka rechaje pwofil la apre mizajou balans lan.', {
+          userId,
+        });
+      }
+      const txs = await fetchMySupabaseTransactions(userId);
+      setRemoteTransactions(txs);
+      return fresh;
+    },
+    []
+  );
 
   // Hydrate persisted local state from localStorage after mount
   useEffect(() => {
@@ -282,17 +330,10 @@ export default function TizeApp() {
       let payout = 0;
 
       const currProfile = profileRef.current;
-      const isOnlineBetBot = matchMode === 'bet_bot' && Boolean(supabase && currProfile);
 
       if (winner === 'draw') {
         playerWon = undefined;
-        if (matchMode === 'bet_bot') {
-          payout = breakdown.stake;
-          netChange = 0;
-          if (!isOnlineBetBot) {
-            setLocalBalance((prev) => prev + breakdown.stake);
-          }
-        } else if (isOnline) {
+        if (matchMode === 'bet_bot' || isOnline) {
           payout = breakdown.stake;
           netChange = 0;
         }
@@ -300,18 +341,7 @@ export default function TizeApp() {
         playerWon = undefined;
       } else {
         playerWon = winner === matchPlayerColor;
-        if (matchMode === 'bet_bot') {
-          if (playerWon) {
-            payout = breakdown.winnerPayout;
-            netChange = payout - breakdown.stake;
-            if (!isOnlineBetBot) {
-              setLocalBalance((prev) => prev + payout);
-            }
-          } else {
-            payout = 0;
-            netChange = -breakdown.stake;
-          }
-        } else if (isOnline) {
+        if (matchMode === 'bet_bot' || isOnline) {
           if (playerWon) {
             payout = breakdown.winnerPayout;
             netChange = payout - breakdown.stake;
@@ -322,46 +352,63 @@ export default function TizeApp() {
         }
       }
 
-      // Bot Betting (Supabase signed in): settle win/loss via RPC instead of local deduction/credit
-      if (
-        isOnlineBetBot &&
-        supabase &&
-        currProfile &&
-        winner !== 'draw' &&
-        !betBotSettledRef.current
-      ) {
-        betBotSettledRef.current = true;
-        const { data: rpcData, error: rpcError } = await supabase.rpc(
-          'settle_bet_bot_match',
-          {
-            p_stake: breakdown.stake,
-            p_won: Boolean(playerWon),
-          }
-        );
-
-        if (rpcError) {
-          betBotSettledRef.current = false;
-          showErrorToast(
-            rpcError.message || 'Nou pa rive regle rezilta pari kont bot la sou sèvè a.'
-          );
+      // Bot Betting: settle win/loss for EVERY logged-in account (including admins)
+      // exclusively via Supabase RPC public.settle_bet_bot_match(p_stake, p_won).
+      // startBetBot does NOT deduct stake upfront, so there is never a double deduction.
+      if (matchMode === 'bet_bot' && winner !== 'draw' && !betBotSettledRef.current) {
+        if (!supabase || !currProfile) {
+          const msg =
+            'Ou dwe konekte ak kont Tizè ou a pou regle rezilta pari kont bot la.';
+          console.error('[Tizè bet_bot] Sesyon Supabase manke pandan reglaj la.');
+          showErrorToast(msg);
         } else {
-          const returnedBalance =
-            typeof rpcData === 'number' && Number.isFinite(rpcData)
-              ? rpcData
-              : rpcData &&
-                typeof rpcData === 'object' &&
-                'balance' in rpcData &&
-                typeof (rpcData as { balance?: unknown }).balance === 'number'
-              ? (rpcData as { balance: number }).balance
-              : null;
+          betBotSettledRef.current = true;
+          try {
+            const { data: sessionData } = await supabase.auth.getSession();
+            if (!sessionData.session) {
+              betBotSettledRef.current = false;
+              const msg =
+                'Sesyon ou ekspire. Tanpri rekonekte pou regle rezilta pari a.';
+              console.error('[Tizè bet_bot] Session expired before RPC call');
+              showErrorToast(msg);
+              setShowAuth(true);
+            } else {
+              const { data: rpcData, error: rpcError } = await supabase.rpc(
+                'settle_bet_bot_match',
+                {
+                  p_stake: breakdown.stake,
+                  p_won: Boolean(playerWon),
+                }
+              );
 
-          if (returnedBalance !== null) {
-            setProfile((prev) =>
-              prev ? { ...prev, balance: returnedBalance } : prev
-            );
+              if (rpcError) {
+                betBotSettledRef.current = false;
+                console.error('[Tizè bet_bot] RPC settle_bet_bot_match error:', rpcError);
+                showErrorToast(
+                  `Erè Supabase (${rpcError.code ?? 'RPC'}): ${
+                    rpcError.message || 'Nou pa rive mete balans lan ajou.'
+                  }`
+                );
+              } else {
+                const returnedBalance = parseRpcBalance(rpcData);
+                if (returnedBalance !== null) {
+                  setProfile((prev) =>
+                    prev ? { ...prev, balance: returnedBalance } : prev
+                  );
+                }
+                await refreshProfileAndTransactions(
+                  currProfile.id,
+                  currProfile.email
+                );
+              }
+            }
+          } catch (err) {
+            betBotSettledRef.current = false;
+            console.error('[Tizè bet_bot] Unexpected RPC exception:', err);
+            const message =
+              err instanceof Error ? err.message : 'Erè enkoni sou sèvè a.';
+            showErrorToast(`Erè Supabase: ${message}`);
           }
-
-          await refreshProfileAndTransactions(currProfile.id, currProfile.email);
         }
       }
 
@@ -446,6 +493,7 @@ export default function TizeApp() {
   }, [clearBotTimer]);
 
   const startLocalFree = useCallback(() => {
+    if (!requireAuth('Konekte oswa kreye yon kont anvan ou jwe.')) return;
     playClickSound(prefsRef.current.soundEnabled);
     setMode('free_local');
     setStake(0);
@@ -453,10 +501,11 @@ export default function TizeApp() {
     setActiveRoom(null);
     resetBoardState();
     setScreen('playing');
-  }, [resetBoardState]);
+  }, [requireAuth, resetBoardState]);
 
   const startBotFree = useCallback(
     (diff: BotDifficulty) => {
+      if (!requireAuth('Konekte oswa kreye yon kont anvan ou jwe kont bot la.')) return;
       playClickSound(prefsRef.current.soundEnabled);
       setMode('free_bot');
       setDifficulty(diff);
@@ -466,26 +515,31 @@ export default function TizeApp() {
       resetBoardState();
       setScreen('playing');
     },
-    [resetBoardState]
+    [requireAuth, resetBoardState]
   );
 
   const startBetBot = useCallback(
     (betAmount: number) => {
-      const currProfile = profileRef.current;
-      const useSupabaseBetBot = Boolean(supabase && currProfile);
-      const availableBalance = useSupabaseBetBot
-        ? currProfile!.balance
-        : localBalanceRef.current;
+      const currProfile = requireAuth(
+        'Konekte oswa kreye yon kont anvan ou mize kont Bot Enbatab.'
+      );
+      if (!currProfile) {
+        setShowBetBotModal(false);
+        return;
+      }
 
-      if (betAmount < 250 || betAmount > availableBalance) return;
+      if (betAmount < 250 || betAmount > currProfile.balance) {
+        showErrorToast(
+          `Miz la dwe ant 250 HTG ak ${formatHTG(currProfile.balance)}.`
+        );
+        return;
+      }
+
       playClickSound(prefsRef.current.soundEnabled);
       betBotSettledRef.current = false;
 
-      // Only deduct locally in offline demo mode; Supabase mode settles atomically via RPC
-      if (!useSupabaseBetBot) {
-        setLocalBalance((prev) => prev - betAmount);
-      }
-
+      // Do NOT deduct locally or from profile.balance upfront:
+      // settle_bet_bot_match(p_stake, p_won) settles the exact balance once when the match ends.
       setMode('bet_bot');
       setDifficulty('unbeatable');
       setStake(betAmount);
@@ -495,7 +549,7 @@ export default function TizeApp() {
       resetBoardState();
       setScreen('playing');
     },
-    [resetBoardState]
+    [requireAuth, resetBoardState, showErrorToast]
   );
 
   const enterOnlineMatch = useCallback(
@@ -533,26 +587,54 @@ export default function TizeApp() {
     [clearBotTimer]
   ); 
   const handleTimeoutForfeit = useCallback(
-  async (_loserPlayer: Player, winnerPlayer: Player) => {
-    if (!activeRoom?.id || finishCalledForRoomRef.current) return;
-    finishCalledForRoomRef.current = activeRoom.id;
-    await finishSupabaseMatch({
-      roomId: activeRoom.id,
-      winner: winnerPlayer,
-    });
-  },
-  [activeRoom?.id]
-);
+    async (_loserId: string, winnerId: string) => {
+      const roomSnap = activeRoomRef.current;
+      if (!roomSnap?.id || finishCalledForRoomRef.current === roomSnap.id) return;
+      finishCalledForRoomRef.current = roomSnap.id;
 
-const { secondsLeft, isDanger } = useTurnTimer({
-  turnStartedAt: activeRoom?.turn_started_at ?? null,
-  durationSeconds: 45,
-  currentTurnUserId: activeRoom?.current_turn ?? null,
-  myUserId: playerColor != null ? String(playerColor) : null,
-  opponentUserId: null,
-  isGameOver: mode !== 'bet_online' || activeRoom?.status === 'finished',
-  onTimeoutForfeit: handleTimeoutForfeit,
-});
+      const rpcRes = await finishSupabaseMatch(roomSnap.id, winnerId);
+      if (!rpcRes.ok) {
+        finishCalledForRoomRef.current = null;
+        showErrorToast(
+          rpcRes.error || 'Nou pa rive finalize forfè tan fini an sou sèvè a.'
+        );
+        return;
+      }
+
+      const currProfile = profileRef.current;
+      if (currProfile) {
+        await refreshProfileAndTransactions(currProfile.id, currProfile.email);
+      }
+    },
+    [refreshProfileAndTransactions, showErrorToast]
+  );
+
+  const onlineCurrentTurnUserId =
+    activeRoom && activeRoom.status === 'playing'
+      ? activeRoom.current_turn === 1
+        ? activeRoom.host_id
+        : activeRoom.guest_id
+      : null;
+
+  const onlineOpponentUserId =
+    activeRoom && profile
+      ? activeRoom.host_id === profile.id
+        ? activeRoom.guest_id
+        : activeRoom.host_id
+      : null;
+
+  const { secondsLeft, isDanger } = useTurnTimer({
+    turnStartedAt: activeRoom?.turn_started_at ?? activeRoom?.updated_at ?? null,
+    durationSeconds: 45,
+    currentTurnUserId: onlineCurrentTurnUserId,
+    myUserId: profile?.id ?? null,
+    opponentUserId: onlineOpponentUserId,
+    isGameOver:
+      mode !== 'bet_online' ||
+      Boolean(outcome) ||
+      activeRoom?.status === 'finished',
+    onTimeoutForfeit: handleTimeoutForfeit,
+  });
 
 
   const handleCreateOnlineRoom = useCallback(
@@ -793,10 +875,11 @@ const { secondsLeft, isDanger } = useTurnTimer({
 
   const handlePlacePiece = useCallback(
     (row: number, col: number) => {
+      if (!requireAuth('Konekte anvan ou jwe sou tablo a.')) return;
       if (boardInputDisabled) return;
       applyMove(row, col, currentPlayer, mode === 'bet_online');
     },
-    [boardInputDisabled, applyMove, currentPlayer, mode]
+    [requireAuth, boardInputDisabled, applyMove, currentPlayer, mode]
   );
 
   const isFreeMode = mode === 'free_local' || mode === 'free_bot';
@@ -830,34 +913,37 @@ const { secondsLeft, isDanger } = useTurnTimer({
       !betBotSettledRef.current
     ) {
       betBotSettledRef.current = true;
-      const { data: rpcData, error: rpcError } = await supabase.rpc(
-        'settle_bet_bot_match',
-        {
-          p_stake: stake,
-          p_won: false,
-        }
-      );
-      if (rpcError) {
-        betBotSettledRef.current = false;
-        showErrorToast(
-          rpcError.message || 'Nou pa rive anrejistre abandòn pari kont bot la.'
+      try {
+        const { data: rpcData, error: rpcError } = await supabase.rpc(
+          'settle_bet_bot_match',
+          {
+            p_stake: stake,
+            p_won: false,
+          }
         );
-      } else {
-        const returnedBalance =
-          typeof rpcData === 'number' && Number.isFinite(rpcData)
-            ? rpcData
-            : rpcData &&
-              typeof rpcData === 'object' &&
-              'balance' in rpcData &&
-              typeof (rpcData as { balance?: unknown }).balance === 'number'
-            ? (rpcData as { balance: number }).balance
-            : null;
-        if (returnedBalance !== null) {
-          setProfile((prev) =>
-            prev ? { ...prev, balance: returnedBalance } : prev
+        if (rpcError) {
+          betBotSettledRef.current = false;
+          console.error('[Tizè bet_bot forfeit] RPC error:', rpcError);
+          showErrorToast(
+            `Erè Supabase (${rpcError.code ?? 'RPC'}): ${
+              rpcError.message || 'Nou pa rive anrejistre abandòn pari kont bot la.'
+            }`
           );
+        } else {
+          const returnedBalance = parseRpcBalance(rpcData);
+          if (returnedBalance !== null) {
+            setProfile((prev) =>
+              prev ? { ...prev, balance: returnedBalance } : prev
+            );
+          }
+          await refreshProfileAndTransactions(currProfile.id, currProfile.email);
         }
-        await refreshProfileAndTransactions(currProfile.id, currProfile.email);
+      } catch (err) {
+        betBotSettledRef.current = false;
+        console.error('[Tizè bet_bot forfeit] Unexpected exception:', err);
+        const message =
+          err instanceof Error ? err.message : 'Erè enkoni sou sèvè a.';
+        showErrorToast(`Erè Supabase: ${message}`);
       }
     }
   }, [mode, stake, refreshProfileAndTransactions, showErrorToast]);
@@ -915,42 +1001,31 @@ const { secondsLeft, isDanger } = useTurnTimer({
     }
   };
 
-  // Wallet Deposit / Withdraw (Supabase transactions table when logged in, localStorage demo otherwise)
+  // Wallet Deposit / Withdraw — strictly require authenticated Supabase account (no unauthenticated demo payments)
   const handleSubmitDeposit = async (
     provider: WalletProvider,
     phone: string,
     amount: number
   ): Promise<{ ok: boolean; error?: string }> => {
-    const reference = `TZ${Math.floor(100000 + Math.random() * 900000)}`;
-    const currProfile = profileRef.current;
-
-    if (currProfile) {
-      const res = await submitSupabaseTransaction({
-        userId: currProfile.id,
-        type: 'deposit',
-        provider,
-        phone,
-        amount,
-        reference,
-      });
-      if (res.error || !res.tx) {
-        return { ok: false, error: res.error || 'Nou pa rive voye demann rechaj la.' };
-      }
-      setRemoteTransactions((prev) => [res.tx!, ...prev]);
-      return { ok: true };
+    const currProfile = requireAuth('Konekte anvan ou fè yon demann rechaj.');
+    if (!currProfile) {
+      return { ok: false, error: 'Ou dwe konekte anvan ou fè yon demann rechaj.' };
     }
 
-    const req: WalletRequest = {
-      id: `req_${Date.now()}`,
-      reference,
+    const reference = `TZ${Math.floor(100000 + Math.random() * 900000)}`;
+    const res = await submitSupabaseTransaction({
+      userId: currProfile.id,
       type: 'deposit',
       provider,
       phone,
       amount,
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-    };
-    setLocalRequests((prev) => [req, ...prev]);
+      reference,
+    });
+    if (res.error || !res.tx) {
+      console.error('[Tizè deposit] Supabase error:', res.error);
+      return { ok: false, error: res.error || 'Nou pa rive voye demann rechaj la.' };
+    }
+    setRemoteTransactions((prev) => [res.tx!, ...prev]);
     return { ok: true };
   };
 
@@ -959,62 +1034,38 @@ const { secondsLeft, isDanger } = useTurnTimer({
     phone: string,
     amount: number
   ): Promise<{ ok: boolean; error?: string }> => {
-    const reference = `RT${Math.floor(100000 + Math.random() * 900000)}`;
-    const currProfile = profileRef.current;
-
-    if (currProfile) {
-      if (amount > currProfile.balance) {
-        return {
-          ok: false,
-          error: `Ou pa gen ase kòb. Balans ou se ${formatHTG(currProfile.balance)}.`,
-        };
-      }
-      const res = await submitSupabaseTransaction({
-        userId: currProfile.id,
-        type: 'withdraw',
-        provider,
-        phone,
-        amount,
-        reference,
-      });
-      if (res.error || !res.tx) {
-        return { ok: false, error: res.error || 'Nou pa rive voye demann retrè a.' };
-      }
-      setRemoteTransactions((prev) => [res.tx!, ...prev]);
-      return { ok: true };
+    const currProfile = requireAuth('Konekte anvan ou fè yon demann retrè.');
+    if (!currProfile) {
+      return { ok: false, error: 'Ou dwe konekte anvan ou fè yon demann retrè.' };
     }
 
-    if (amount > localBalanceRef.current) {
+    if (amount > currProfile.balance) {
       return {
         ok: false,
-        error: `Ou pa gen ase kòb. Balans ou se ${formatHTG(localBalanceRef.current)}.`,
+        error: `Ou pa gen ase kòb. Balans ou se ${formatHTG(currProfile.balance)}.`,
       };
     }
-    setLocalBalance((prev) => prev - amount);
-    const req: WalletRequest = {
-      id: `req_${Date.now()}`,
-      reference,
+
+    const reference = `RT${Math.floor(100000 + Math.random() * 900000)}`;
+    const res = await submitSupabaseTransaction({
+      userId: currProfile.id,
       type: 'withdraw',
       provider,
       phone,
       amount,
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-    };
-    setLocalRequests((prev) => [req, ...prev]);
+      reference,
+    });
+    if (res.error || !res.tx) {
+      console.error('[Tizè withdraw] Supabase error:', res.error);
+      return { ok: false, error: res.error || 'Nou pa rive voye demann retrè a.' };
+    }
+    setRemoteTransactions((prev) => [res.tx!, ...prev]);
     return { ok: true };
   };
 
-  const handleCompleteDemoRequest = (id: string) => {
-    const target = localRequests.find((r) => r.id === id);
-    if (!target || target.status === 'completed') return;
-    setLocalRequests((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, status: 'completed' } : r))
-    );
-    if (target.type === 'deposit') {
-      setLocalBalance((prev) => prev + target.amount);
-    }
-    playWinSound(prefsRef.current.soundEnabled);
+  const handleCompleteDemoRequest = (_id: string) => {
+    // Demo balance mutations disabled: all deposits must be approved on Supabase by an admin.
+    showErrorToast('Sèlman administratè ki ka valide depo MonCash / NatCash sou Supabase.');
   };
 
   const lastMove = moves.length > 0 ? moves[moves.length - 1] : null;
@@ -1062,9 +1113,15 @@ const { secondsLeft, isDanger } = useTurnTimer({
         pendingCount={pendingCount}
         profile={profile}
         onLogoClick={handleMainMenuClick}
-        onOpenWallet={() => setWalletModalTab('deposit')}
+        onOpenWallet={() => {
+          if (!requireAuth('Konekte oswa kreye yon kont pou louvri bous ou.')) return;
+          setWalletModalTab('deposit');
+        }}
         onOpenRules={() => setShowRules(true)}
-        onOpenHistory={() => setShowHistory(true)}
+        onOpenHistory={() => {
+          if (!requireAuth('Konekte oswa kreye yon kont pou wè istwa pati ou yo.')) return;
+          setShowHistory(true);
+        }}
         onOpenAuth={() => setShowAuth(true)}
         onOpenAdmin={() => {
           if (profile?.is_admin) setShowAdmin(true);
@@ -1087,11 +1144,23 @@ const { secondsLeft, isDanger } = useTurnTimer({
           history={history}
           onStartLocalFree={startLocalFree}
           onStartBotFree={startBotFree}
-          onOpenBetBot={() => setShowBetBotModal(true)}
-          onOpenBetOnline={() => setShowOnlineModal(true)}
-          onOpenWallet={(tab) => setWalletModalTab(tab)}
+          onOpenBetBot={() => {
+            if (!requireAuth('Konekte oswa kreye yon kont pou mize kont Bot Enbatab.')) return;
+            setShowBetBotModal(true);
+          }}
+          onOpenBetOnline={() => {
+            if (!requireAuth('Konekte oswa kreye yon kont pou jwe Pari Enliy.')) return;
+            setShowOnlineModal(true);
+          }}
+          onOpenWallet={(tab) => {
+            if (!requireAuth('Konekte oswa kreye yon kont pou fè depo oswa retrè.')) return;
+            setWalletModalTab(tab);
+          }}
           onOpenRules={() => setShowRules(true)}
-          onOpenHistory={() => setShowHistory(true)}
+          onOpenHistory={() => {
+            if (!requireAuth('Konekte oswa kreye yon kont pou wè istwa pati ou yo.')) return;
+            setShowHistory(true);
+          }}
         />
       ) : (
         <div className="flex-1 min-h-0 flex flex-col">
@@ -1246,9 +1315,18 @@ const { secondsLeft, isDanger } = useTurnTimer({
             void refreshProfileAndTransactions(p.id, p.email);
           }}
           onSignOut={() => {
+            clearBotTimer();
             void signOutAccount();
             setProfile(null);
             setRemoteTransactions([]);
+            setActiveRoom(null);
+            setWalletModalTab(null);
+            setShowBetBotModal(false);
+            setShowOnlineModal(false);
+            setShowAdmin(false);
+            setShowHistory(false);
+            setShowResultModal(false);
+            setScreen('menu');
           }}
         />
       )}
@@ -1264,7 +1342,7 @@ const { secondsLeft, isDanger } = useTurnTimer({
         />
       )}
 
-      {walletModalTab && (
+      {walletModalTab && profile && (
         <WalletModal
           initialTab={walletModalTab}
           balance={displayBalance}
@@ -1278,7 +1356,7 @@ const { secondsLeft, isDanger } = useTurnTimer({
         />
       )}
 
-      {showBetBotModal && (
+      {showBetBotModal && profile && (
         <BetSetupModal
           mode="bet_bot"
           balance={displayBalance}

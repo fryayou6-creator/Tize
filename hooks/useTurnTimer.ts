@@ -46,10 +46,17 @@ export function useTurnTimer({
       }
     };
 
-    tick();
-    const interval = setInterval(tick, 1000);
+    const rafId = window.requestAnimationFrame(() => {
+      void tick();
+    });
+    const interval = setInterval(() => {
+      void tick();
+    }, 1000);
 
-    return () => clearInterval(interval);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      clearInterval(interval);
+    };
   }, [
     turnStartedAt,
     durationSeconds,

@@ -120,6 +120,7 @@ export interface SupabaseRoom {
   moves: OnlineRoomMove[];
   current_turn: Player;
   winner_id: string | null;
+  turn_started_at?: string | null;
   created_at?: string;
   updated_at?: string;
 }
