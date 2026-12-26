@@ -568,11 +568,35 @@ export async function appendSupabaseMove(
 
 export async function finishSupabaseMatch(
   roomId: string,
-  winnerId: string | null
+  winnerId: string | null,
+  movesCount: number
 ): Promise<{ ok: boolean; error?: string }> {
   if (!supabase) return { ok: false, error: SUPABASE_MISSING_CONFIG_MSG };
 
-  const { error } = await supabase.rpc('finish_match', {
+  if (winnerId !== null && movesCount < 9) {
+    console.warn('[Tizè finish_match] Bloke apèl prematire (< 9 kou):', {
+      roomId,
+      winnerId,
+      movesCount,
+    });
+    return {
+      ok: false,
+      error: `Enposib pou fini match la ak ${movesCount} kou (minimòm 9 kou nesesè).`,
+    };
+  }
+
+  if (winnerId === null && movesCount < 2500) {
+    console.warn('[Tizè finish_match] Bloke egalite prematire (< 2500 kou):', {
+      roomId,
+      movesCount,
+    });
+    return {
+      ok: false,
+      error: `Match la poko fini (${movesCount}/2500 kou).`,
+    };
+  }
+
+  const { data, error } = await supabase.rpc('finish_match', {
     p_room_id: roomId,
     p_winner_id: winnerId,
   });
@@ -587,6 +611,18 @@ export async function finishSupabaseMatch(
         'Nou pa rive finalize rezilta pari a sou sèvè a.'
       ),
     };
+  }
+
+  if (data && typeof data === 'object' && 'ok' in data) {
+    const rec = data as { ok?: unknown; error?: unknown };
+    if (rec.ok === false) {
+      const msg =
+        typeof rec.error === 'string' && rec.error.trim().length > 0
+          ? rec.error.trim()
+          : 'Nou pa rive finalize rezilta pari a sou sèvè a.';
+      console.error('[Tizè finish_match] Refize pa sèvè a:', rec);
+      return { ok: false, error: msg };
+    }
   }
 
   return { ok: true };

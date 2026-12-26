@@ -430,8 +430,10 @@ grant execute on function public.cancel_waiting_room(uuid) to authenticated;
 
 -- 7. RPC: finish_match(p_room_id, p_winner_id)
 -- Piske miz tou de jwè yo deja bloke nan create_room / join_room_by_code:
---   - Viktwa: kredite ganyan an 90% pòt la sèlman (frè Tizè 10%, zero doub kredi/debi).
---   - Egalite: ranbouse chak jwè miz li.
+--   - Refize tout apèl si chanm nan pa nan eta 'playing' oswa pa gen 2 jwè.
+--   - Refize tout viktwa si jsonb_array_length(moves) < 9 (enposib pou gen 5 pyon aliyen).
+--   - Refize tout egalite si griy la poko plen (< 2500 kou).
+--   - Fè tranzisyon status = 'finished' ANVAN kredi pou garanti zero doub peman.
 create or replace function public.finish_match(
   p_room_id uuid,
   p_winner_id uuid
@@ -444,12 +446,16 @@ as $$
 declare
   v_uid uuid := auth.uid();
   v_room public.rooms%rowtype;
+  v_moves_count integer;
   v_pot integer;
   v_fee integer;
   v_payout integer;
 begin
   if v_uid is null then
-    raise exception 'Ou dwe konekte pou fini match sa a.';
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Ou dwe konekte pou fini match sa a.'
+    );
   end if;
 
   select * into v_room
@@ -458,41 +464,64 @@ begin
   for update;
 
   if not found then
-    raise exception 'Chanm nan pa egziste.';
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Chanm nan pa egziste.'
+    );
+  end if;
+
+  if v_uid is distinct from v_room.host_id and v_uid is distinct from v_room.guest_id then
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Ou pa gen otorizasyon pou fini chanm sa a.'
+    );
   end if;
 
   if v_room.status = 'finished' then
     return jsonb_build_object(
+      'ok', true,
       'status', 'already_finished',
       'winner_id', v_room.winner_id
     );
   end if;
 
-  if v_uid is distinct from v_room.host_id and v_uid is distinct from v_room.guest_id then
-    raise exception 'Ou pa gen otorizasyon pou fini chanm sa a.';
+  if v_room.status <> 'playing' or v_room.guest_id is null then
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Chanm sa a poko gen 2 jwè an dirèk. Sèvi ak anile chanm pou ranbousman.'
+    );
+  end if;
+
+  v_moves_count := jsonb_array_length(coalesce(v_room.moves, '[]'::jsonb));
+
+  if p_winner_id is not null then
+    if p_winner_id is distinct from v_room.host_id and p_winner_id is distinct from v_room.guest_id then
+      return jsonb_build_object(
+        'ok', false,
+        'error', 'Ganyan an pa nan chanm sa a.'
+      );
+    end if;
+
+    if v_moves_count < 9 then
+      return jsonb_build_object(
+        'ok', false,
+        'error', format('Enposib pou deklare yon ganyan ak %s kou (minimòm 9 kou nesesè).', v_moves_count)
+      );
+    end if;
+  else
+    if v_moves_count < 2500 then
+      return jsonb_build_object(
+        'ok', false,
+        'error', format('Match la poko fini (%s/2500 kou).', v_moves_count)
+      );
+    end if;
   end if;
 
   v_pot := v_room.stake * 2;
   v_fee := round(v_pot * 0.10);
   v_payout := v_pot - v_fee;
 
-  if v_room.status = 'waiting' and v_room.guest_id is null then
-    -- Chanm poko gen advèsè: ranbouse sèlman host la
-    update public.profiles set balance = balance + v_room.stake where id = v_room.host_id;
-  elsif p_winner_id is null then
-    -- Egalite: ranbouse miz tou de jwè yo
-    update public.profiles set balance = balance + v_room.stake where id = v_room.host_id;
-    if v_room.guest_id is not null then
-      update public.profiles set balance = balance + v_room.stake where id = v_room.guest_id;
-    end if;
-  else
-    if p_winner_id is distinct from v_room.host_id and p_winner_id is distinct from v_room.guest_id then
-      raise exception 'Ganyan an pa nan chanm sa a.';
-    end if;
-    -- Kredite ganyan an peman nèt 90% pòt la (miz la te deja retire nan escrow)
-    update public.profiles set balance = balance + v_payout where id = p_winner_id;
-  end if;
-
+  -- Tranzisyon atomik ANVAN nou kredite okenn balans (garanti peman yon sèl fwa sèlman)
   update public.rooms
   set status = 'finished',
       winner_id = p_winner_id,
@@ -500,14 +529,34 @@ begin
       fee = v_fee,
       winner_payout = v_payout,
       updated_at = now()
-  where id = p_room_id;
+  where id = p_room_id
+    and status = 'playing';
+
+  if not found then
+    return jsonb_build_object(
+      'ok', true,
+      'status', 'already_finished',
+      'winner_id', v_room.winner_id
+    );
+  end if;
+
+  if p_winner_id is null then
+    -- Egalite konplè (2500 kou): ranbouse miz tou de jwè yo
+    update public.profiles set balance = balance + v_room.stake where id = v_room.host_id;
+    update public.profiles set balance = balance + v_room.stake where id = v_room.guest_id;
+  else
+    -- Kredite ganyan an peman nèt 90% pòt la (tou de miz yo te deja retire nan escrow)
+    update public.profiles set balance = balance + v_payout where id = p_winner_id;
+  end if;
 
   return jsonb_build_object(
+    'ok', true,
     'status', 'finished',
     'winner_id', p_winner_id,
     'pot', v_pot,
     'fee', v_fee,
-    'winner_payout', v_payout
+    'winner_payout', v_payout,
+    'moves_count', v_moves_count
   );
 end;
 $$;

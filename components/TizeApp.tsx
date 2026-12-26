@@ -360,6 +360,13 @@ export default function TizeApp() {
         });
         return;
       }
+      if (isOnline && winner === 'draw' && movesCount < TOTAL_CELLS) {
+        console.warn('[Tizè bet_online] Ignored premature draw before full board:', {
+          movesCount,
+          roomId: roomSnapshot?.id,
+        });
+        return;
+      }
       if (isOnline && roomSnapshot && roomSnapshot.status !== 'finished' && !triggerServerFinish) {
         console.warn('[Tizè bet_online] Ignored win update while room is not finished:', {
           status: roomSnapshot.status,
@@ -469,7 +476,11 @@ export default function TizeApp() {
               : winner === 1
               ? roomSnapshot.host_id
               : roomSnapshot.guest_id;
-          const rpcRes = await finishSupabaseMatch(roomSnapshot.id, winnerId);
+          const rpcRes = await finishSupabaseMatch(
+            roomSnapshot.id,
+            winnerId,
+            movesCount
+          );
           if (!rpcRes.ok) {
             finishCalledForRoomRef.current = null;
             showErrorToast(
@@ -661,18 +672,19 @@ export default function TizeApp() {
   const handleTimeoutForfeit = useCallback(
     async (_loserId: string, winnerId: string) => {
       const roomSnap = activeRoomRef.current;
-      // Never forfeit before the match has actually started with at least 1 move
+      const movesCount = movesRef.current.length;
+      // Never trigger finish_match/settlement before a valid match length (>= 9 moves)
       if (
         !roomSnap?.id ||
         roomSnap.status !== 'playing' ||
-        movesRef.current.length === 0 ||
+        movesCount < 9 ||
         finishCalledForRoomRef.current === roomSnap.id
       ) {
         return;
       }
       finishCalledForRoomRef.current = roomSnap.id;
 
-      const rpcRes = await finishSupabaseMatch(roomSnap.id, winnerId);
+      const rpcRes = await finishSupabaseMatch(roomSnap.id, winnerId, movesCount);
       if (!rpcRes.ok) {
         finishCalledForRoomRef.current = null;
         showErrorToast(
