@@ -346,9 +346,14 @@ export default function OnlineRoomModal({
             ) : (
               <form onSubmit={(e) => void handleJoin(e)} className="space-y-4">
                 <div>
-                  <label htmlFor="join-code" className="block text-sm font-medium text-white mb-2">
-                    Antre kòd chanm 6 karaktè a
-                  </label>
+                  <div className="flex justify-between items-center mb-2">
+                    <label htmlFor="join-code" className="text-sm font-medium text-white">
+                      Antre kòd chanm 6 karaktè a
+                    </label>
+                    <span className="text-xs font-mono tabular-nums text-[#a1a1aa]">
+                      Balans: {formatHTG(balance)}
+                    </span>
+                  </div>
                   <input
                     id="join-code"
                     type="text"

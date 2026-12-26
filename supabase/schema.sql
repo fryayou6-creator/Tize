@@ -221,7 +221,8 @@ revoke execute on function public.create_room(integer, text) from public, anon;
 grant execute on function public.create_room(integer, text) to authenticated;
 
 -- 5. RPC: join_room_by_code(p_code)
--- Normalizasyon kòd la, verifikasyon chanm plen/fèmen, debi atomik miz dezyèm jwè a (san doub debi).
+-- Normalizasyon kòd la, verifikasyon balans + chanm plen/fèmen, debi atomik miz dezyèm jwè a (san doub debi).
+-- Retounen { ok: true, room, new_balance, rejoined } oswa { ok: false, error }.
 create or replace function public.join_room_by_code(
   p_code text
 )
@@ -241,12 +242,18 @@ declare
   v_payout integer;
 begin
   if v_uid is null then
-    raise exception 'Ou dwe konekte anvan ou antre nan yon chanm.';
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Ou dwe konekte anvan ou antre nan yon chanm.'
+    );
   end if;
 
   v_code := upper(regexp_replace(trim(coalesce(p_code, '')), '\s+', '', 'g'));
   if length(v_code) < 4 then
-    raise exception 'Kòd chanm nan dwe gen omwen 4 karaktè.';
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Kòd chanm nan dwe gen omwen 4 karaktè.'
+    );
   end if;
 
   select * into v_room
@@ -255,13 +262,17 @@ begin
   for update;
 
   if not found then
-    raise exception 'Nou pa jwenn chanm sa a. Verifye kòd la oswa kreye yon nouvo chanm.';
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Nou pa jwenn chanm sa a. Verifye kòd la oswa kreye yon nouvo chanm.'
+    );
   end if;
 
-  -- Si host la oswa guest la ap rekonekte nan pwòp chanm li, pa retire miz la ankò
+  -- Si host la oswa guest la ap rekonekte nan pwòp chanm li, pa retire miz la ankò (zero doub debi)
   if v_room.host_id = v_uid or v_room.guest_id = v_uid then
     select balance into v_new_balance from public.profiles where id = v_uid;
     return jsonb_build_object(
+      'ok', true,
       'room', to_jsonb(v_room),
       'new_balance', v_new_balance,
       'rejoined', true
@@ -269,11 +280,17 @@ begin
   end if;
 
   if v_room.guest_id is not null then
-    raise exception 'Chanm sa a deja plen (2 jwè).';
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Chanm sa a deja plen (2 jwè).'
+    );
   end if;
 
   if v_room.status <> 'waiting' then
-    raise exception 'Pati nan chanm sa a deja kòmanse oswa fini.';
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Pati nan chanm sa a deja kòmanse oswa fini.'
+    );
   end if;
 
   select * into v_profile
@@ -282,17 +299,24 @@ begin
   for update;
 
   if not found then
-    raise exception 'Pwofil ou pa jwenn. Tanpri rekonekte.';
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Pwofil ou pa jwenn nan baz done a. Tanpri rekonekte.'
+    );
   end if;
 
   if v_profile.balance < v_room.stake then
-    raise exception 'Chanm sa a mande % HTG, men balans ou se % HTG.', v_room.stake, v_profile.balance;
+    return jsonb_build_object(
+      'ok', false,
+      'error', format('Chanm sa a mande %s HTG, men balans ou se %s HTG.', v_room.stake, v_profile.balance)
+    );
   end if;
 
   v_pot := v_room.stake * 2;
   v_fee := round(v_pot * 0.10);
   v_payout := v_pot - v_fee;
 
+  -- Debi atomik yon sèl fwa sou tab profiles (dezyèm jwè a)
   update public.profiles
   set balance = balance - v_room.stake
   where id = v_uid
@@ -309,9 +333,16 @@ begin
       turn_started_at = now(),
       updated_at = now()
   where id = v_room.id
+    and guest_id is null
+    and status = 'waiting'
   returning * into v_room;
 
+  if not found then
+    raise exception 'Chanm sa a deja okipe oswa fèmen.';
+  end if;
+
   return jsonb_build_object(
+    'ok', true,
     'room', to_jsonb(v_room),
     'new_balance', v_new_balance,
     'rejoined', false

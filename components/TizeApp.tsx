@@ -707,8 +707,8 @@ export default function TizeApp() {
       const res = await joinSupabaseRoom(normalizedCode, currProfile);
       setOnlineBusy(false);
 
-      if (res.error || !res.room) {
-        return { error: res.error || 'Nou pa ka antre nan chanm sa a.' };
+      if (!res.ok || !res.room) {
+        return { error: res.error || 'Erè pandan apèl join_room_by_code.' };
       }
 
       if (typeof res.newBalance === 'number') {
@@ -716,7 +716,6 @@ export default function TizeApp() {
           prev ? { ...prev, balance: res.newBalance! } : prev
         );
       }
-      void refreshProfileAndTransactions(currProfile.id, currProfile.email);
 
       playClickSound(prefsRef.current.soundEnabled);
       const myColor: Player = res.room.host_id === currProfile.id ? 1 : 2;
@@ -725,6 +724,8 @@ export default function TizeApp() {
       if (res.room.status === 'playing' || res.room.guest_id) {
         enterOnlineMatch(res.room, myColor);
       }
+
+      await refreshProfileAndTransactions(currProfile.id, currProfile.email);
 
       return {};
     },

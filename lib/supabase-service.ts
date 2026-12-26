@@ -372,16 +372,17 @@ export async function joinSupabaseRoom(
   code: string,
   _profile: UserProfile
 ): Promise<{
+  ok: boolean;
   room: SupabaseRoom | null;
   newBalance?: number | null;
   rejoined?: boolean;
   error?: string;
 }> {
-  if (!supabase) return { room: null, error: SUPABASE_MISSING_CONFIG_MSG };
+  if (!supabase) return { ok: false, room: null, error: SUPABASE_MISSING_CONFIG_MSG };
 
   const normalized = normalizeRoomCode(code);
   if (normalized.length < 4) {
-    return { room: null, error: 'Kòd chanm nan dwe gen omwen 4 karaktè.' };
+    return { ok: false, room: null, error: 'Kòd chanm nan dwe gen omwen 4 karaktè.' };
   }
 
   const { data, error } = await supabase.rpc('join_room_by_code', {
@@ -389,27 +390,46 @@ export async function joinSupabaseRoom(
   });
 
   if (error) {
-    console.error('[Tizè join_room_by_code] Erè RPC:', error);
+    console.error('[Tizè join_room_by_code] Erè Supabase/RPC:', error);
     return {
+      ok: false,
       room: null,
-      error: formatRoomRpcError(
-        error,
-        'join_room_by_code',
-        'Nou pa rive antre nan chanm nan. Verifye kòd la epi eseye ankò.'
-      ),
+      error: error.message || 'Erè Supabase pandan apèl join_room_by_code.',
     };
+  }
+
+  if (data && typeof data === 'object') {
+    const rec = data as Record<string, unknown>;
+    if (rec.ok === false) {
+      const rpcErrorMsg =
+        typeof rec.error === 'string' && rec.error.trim().length > 0
+          ? rec.error
+          : 'Erè: join_room_by_code retounen ok=false san mesaj.';
+      console.error('[Tizè join_room_by_code] data.error:', rec);
+      return {
+        ok: false,
+        room: null,
+        error: rpcErrorMsg,
+      };
+    }
   }
 
   const parsed = parseRoomRpcResponse(data);
   if (!parsed.room) {
+    const fallbackDataErr =
+      data && typeof data === 'object' && typeof (data as Record<string, unknown>).error === 'string'
+        ? String((data as Record<string, unknown>).error)
+        : 'Nou pa rive li enfòmasyon chanm nan nan repons join_room_by_code.';
     console.error('[Tizè join_room_by_code] Repons RPC pa gen chanm valid:', data);
     return {
+      ok: false,
       room: null,
-      error: 'Nou pa rive li enfòmasyon chanm nan. Eseye ankò.',
+      error: fallbackDataErr,
     };
   }
 
   return {
+    ok: true,
     room: parsed.room,
     newBalance: parsed.newBalance,
     rejoined: parsed.rejoined,
