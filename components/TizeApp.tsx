@@ -49,6 +49,7 @@ import {
   normalizeRoomCode,
   signOutAccount,
   submitSupabaseTransaction,
+  subscribeToMyProfile,
   subscribeToSupabaseRoom,
 } from '@/lib/supabase-service';
 import {
@@ -282,6 +283,19 @@ export default function TizeApp() {
     };
   }, []);
 
+  // Real-time balance sync on public.profiles so both winner and loser update instantaneously
+  const signedInProfileId = profile?.id ?? null;
+  useEffect(() => {
+    if (!signedInProfileId) return;
+    return subscribeToMyProfile(signedInProfileId, (newBalance) => {
+      setProfile((prev) =>
+        prev && prev.id === signedInProfileId
+          ? { ...prev, balance: newBalance }
+          : prev
+      );
+    });
+  }, [signedInProfileId]);
+
   // Persist local state to localStorage after hydration
   useEffect(() => {
     if (!hydrated) return;
@@ -425,29 +439,49 @@ export default function TizeApp() {
       }
 
       // Online Betting: call server RPC finish_match instead of modifying balance on client
-      if (
-        isOnline &&
-        triggerServerFinish &&
-        roomSnapshot &&
-        finishCalledForRoomRef.current !== roomSnapshot.id
-      ) {
-        finishCalledForRoomRef.current = roomSnapshot.id;
-        const winnerId =
-          winner === 'draw'
-            ? null
-            : winner === 1
-            ? roomSnapshot.host_id
-            : roomSnapshot.guest_id;
-        const rpcRes = await finishSupabaseMatch(roomSnapshot.id, winnerId);
-        if (!rpcRes.ok) {
-          finishCalledForRoomRef.current = null;
-          showErrorToast(
-            rpcRes.error || 'Nou pa rive finalize rezilta pari a sou sèvè a.'
-          );
+      if (isOnline) {
+        if (
+          triggerServerFinish &&
+          roomSnapshot &&
+          finishCalledForRoomRef.current !== roomSnapshot.id
+        ) {
+          finishCalledForRoomRef.current = roomSnapshot.id;
+          const winnerId =
+            winner === 'draw'
+              ? null
+              : winner === 1
+              ? roomSnapshot.host_id
+              : roomSnapshot.guest_id;
+          const rpcRes = await finishSupabaseMatch(roomSnapshot.id, winnerId);
+          if (!rpcRes.ok) {
+            finishCalledForRoomRef.current = null;
+            showErrorToast(
+              rpcRes.error || 'Nou pa rive finalize rezilta pari a sou sèvè a.'
+            );
+          }
         }
+
+        // Refresh authoritative balance for BOTH players (winner AND loser) immediately
         const latestProfile = profileRef.current;
         if (latestProfile) {
           await refreshProfileAndTransactions(latestProfile.id, latestProfile.email);
+
+          // For the non-finishing player, confirm balance again shortly after in case
+          // the opponent's finish_match RPC committed right after the winning move event.
+          if (!triggerServerFinish) {
+            const uid = latestProfile.id;
+            const uemail = latestProfile.email;
+            window.setTimeout(() => {
+              if (profileRef.current?.id === uid) {
+                void refreshProfileAndTransactions(uid, uemail);
+              }
+            }, 900);
+            window.setTimeout(() => {
+              if (profileRef.current?.id === uid) {
+                void refreshProfileAndTransactions(uid, uemail);
+              }
+            }, 2500);
+          }
         }
       }
 
@@ -717,6 +751,9 @@ export default function TizeApp() {
         );
       }
 
+      // Immediately refresh authoritative profile balance so the second player sees the stake deducted right away
+      await refreshProfileAndTransactions(currProfile.id, currProfile.email);
+
       playClickSound(prefsRef.current.soundEnabled);
       const myColor: Player = res.room.host_id === currProfile.id ? 1 : 2;
       setActiveRoom(res.room);
@@ -724,8 +761,6 @@ export default function TizeApp() {
       if (res.room.status === 'playing' || res.room.guest_id) {
         enterOnlineMatch(res.room, myColor);
       }
-
-      await refreshProfileAndTransactions(currProfile.id, currProfile.email);
 
       return {};
     },
@@ -854,11 +889,13 @@ export default function TizeApp() {
         return;
       }
 
-      // If waiting room was cancelled remotely, clear it cleanly
-      if (updated.status === 'finished' && showOnlineModal && screen !== 'playing') {
+      // Always refresh authoritative balance when the room finishes (even if user already left playing screen)
+      if (updated.status === 'finished') {
         void refreshProfileAndTransactions(currProfile.id, currProfile.email);
-        setActiveRoom(null);
-        return;
+        if (showOnlineModal && screen !== 'playing') {
+          setActiveRoom(null);
+          return;
+        }
       }
 
       // Sync incoming opponent moves live (supports single or batched catch-up moves)
@@ -915,7 +952,7 @@ export default function TizeApp() {
           }
         }
 
-        // If the remote room was marked finished by server/opponent, refresh profile balance
+        // If the remote room was marked finished by server/opponent, show outcome & keep balance synced
         if (updated.status === 'finished' && !outcomeRef.current) {
           const remoteWinner: Player | 'draw' =
             updated.winner_id === null
@@ -923,7 +960,6 @@ export default function TizeApp() {
               : updated.winner_id === updated.host_id
               ? 1
               : 2;
-          void refreshProfileAndTransactions(currProfile.id, currProfile.email);
           void recordMatchAndSettle(
             remoteWinner,
             [],
@@ -935,8 +971,6 @@ export default function TizeApp() {
             updated,
             false
           );
-        } else if (updated.status === 'finished') {
-          void refreshProfileAndTransactions(currProfile.id, currProfile.email);
         }
       }
     },
@@ -1174,6 +1208,10 @@ export default function TizeApp() {
     setShowResultModal(false);
     setActiveRoom(null);
     setScreen('menu');
+    const currProfile = profileRef.current;
+    if (currProfile) {
+      void refreshProfileAndTransactions(currProfile.id, currProfile.email);
+    }
   };
 
   const handleRestartClick = () => {
@@ -1197,6 +1235,10 @@ export default function TizeApp() {
   const handlePlayAgainFromResult = () => {
     playClickSound(prefsRef.current.soundEnabled);
     setShowResultModal(false);
+    const currProfile = profileRef.current;
+    if (currProfile) {
+      void refreshProfileAndTransactions(currProfile.id, currProfile.email);
+    }
     if (mode === 'bet_bot') {
       setShowBetBotModal(true);
     } else if (mode === 'bet_online') {
@@ -1325,7 +1367,9 @@ export default function TizeApp() {
         }}
         onOpenRules={() => setShowRules(true)}
         onOpenHistory={() => {
-          if (!requireAuth('Konekte oswa kreye yon kont pou wè istwa pati ou yo.')) return;
+          const currProfile = requireAuth('Konekte oswa kreye yon kont pou wè istwa pati ou yo.');
+          if (!currProfile) return;
+          void refreshProfileAndTransactions(currProfile.id, currProfile.email);
           setShowHistory(true);
         }}
         onOpenAuth={() => setShowAuth(true)}
@@ -1364,7 +1408,9 @@ export default function TizeApp() {
           }}
           onOpenRules={() => setShowRules(true)}
           onOpenHistory={() => {
-            if (!requireAuth('Konekte oswa kreye yon kont pou wè istwa pati ou yo.')) return;
+            const currProfile = requireAuth('Konekte oswa kreye yon kont pou wè istwa pati ou yo.');
+            if (!currProfile) return;
+            void refreshProfileAndTransactions(currProfile.id, currProfile.email);
             setShowHistory(true);
           }}
         />

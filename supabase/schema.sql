@@ -79,10 +79,18 @@ create policy "Jwè nan chanm ka mete l ajou"
   using (auth.uid() = host_id or auth.uid() = guest_id)
   with check (auth.uid() = host_id or auth.uid() = guest_id);
 
--- Aktive Realtime sou tab rooms (san erè si li deja ajoute)
+-- Aktive Realtime sou tab rooms ak profiles (san erè si yo deja ajoute)
 do $$
 begin
   alter publication supabase_realtime add table public.rooms;
+exception
+  when duplicate_object then null;
+  when undefined_object then null;
+end $$;
+
+do $$
+begin
+  alter publication supabase_realtime add table public.profiles;
 exception
   when duplicate_object then null;
   when undefined_object then null;

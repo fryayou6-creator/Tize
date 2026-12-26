@@ -143,6 +143,38 @@ export async function fetchProfileById(
   };
 }
 
+export function subscribeToMyProfile(
+  userId: string,
+  onBalanceUpdate: (newBalance: number) => void
+): () => void {
+  if (!supabase || !userId) return () => {};
+
+  const channel = supabase
+    .channel(`tize-profile-${userId}`)
+    .on(
+      'postgres_changes',
+      {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'profiles',
+        filter: `id=eq.${userId}`,
+      },
+      (payload) => {
+        const nextRow = payload.new as Record<string, unknown> | null;
+        if (!nextRow) return;
+        const parsed = Number(nextRow.balance);
+        if (Number.isFinite(parsed)) {
+          onBalanceUpdate(parsed);
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
+    supabase?.removeChannel(channel);
+  };
+}
+
 export async function loadOrCreateProfile(
   userId: string,
   email?: string,
