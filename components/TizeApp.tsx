@@ -158,6 +158,8 @@ export default function TizeApp() {
   const [activeRoom, setActiveRoom] = useState<SupabaseRoom | null>(null);
 
   const botTimerRef = useRef<number | null>(null);
+  const botWorkerRef = useRef<Worker | null>(null);
+  const botRequestIdRef = useRef<number>(0);
   const boardRef = useRef<Int8Array>(board);
   const outcomeRef = useRef<MatchOutcome | null>(outcome);
   const movesRef = useRef<MoveRecord[]>(moves);
@@ -302,6 +304,7 @@ export default function TizeApp() {
   }, [prefs, hydrated]);
 
   const clearBotTimer = useCallback(() => {
+    botRequestIdRef.current += 1;
     if (botTimerRef.current !== null) {
       window.clearTimeout(botTimerRef.current);
       botTimerRef.current = null;
@@ -309,7 +312,13 @@ export default function TizeApp() {
   }, []);
 
   useEffect(() => {
-    return () => clearBotTimer();
+    return () => {
+      clearBotTimer();
+      if (botWorkerRef.current) {
+        botWorkerRef.current.terminate();
+        botWorkerRef.current = null;
+      }
+    };
   }, [clearBotTimer]);
 
   const recordMatchAndSettle = useCallback(
@@ -982,20 +991,78 @@ export default function TizeApp() {
   const botColorActive: Player = playerColor === 1 ? 2 : 1;
   const isBotTurnNow = isBotMatchActive && currentPlayer === botColorActive;
 
-  // Bot turn scheduler (Free Bot & Bet vs Bot Enbatab)
+  // Bot turn scheduler (Free Bot & Bet vs Bot Enbatab — runs in Web Worker for smooth mobile UX)
   useEffect(() => {
     if (!isBotTurnNow) return;
 
-    const delayMs = mode === 'bet_bot' ? 320 : 280;
+    const requestId = ++botRequestIdRef.current;
+    const delayMs = mode === 'bet_bot' ? 160 : 220;
+    const aiDiff: BotDifficulty = mode === 'bet_bot' ? 'unbeatable' : difficulty;
+
+    const runFallback = (boardCopy: Int8Array) => {
+      if (botRequestIdRef.current !== requestId || outcomeRef.current) return;
+      const move = computeBotMove(boardCopy, botColorActive, aiDiff);
+      if (botRequestIdRef.current !== requestId || outcomeRef.current) return;
+      applyMove(move.row, move.col, botColorActive, false);
+    };
 
     botTimerRef.current = window.setTimeout(() => {
       botTimerRef.current = null;
-      const aiDiff: BotDifficulty = mode === 'bet_bot' ? 'unbeatable' : difficulty;
-      const move = computeBotMove(boardRef.current, botColorActive, aiDiff);
-      applyMove(move.row, move.col, botColorActive, false);
+      if (botRequestIdRef.current !== requestId || outcomeRef.current) return;
+
+      const boardCopy = new Int8Array(boardRef.current);
+
+      if (typeof Worker !== 'undefined') {
+        try {
+          if (!botWorkerRef.current) {
+            botWorkerRef.current = new Worker(
+              new URL('../lib/gomoku-ai.worker.ts', import.meta.url)
+            );
+          }
+          const worker = botWorkerRef.current;
+          worker.onmessage = (
+            event: MessageEvent<{
+              requestId: number;
+              move: { row: number; col: number };
+            }>
+          ) => {
+            if (
+              event.data.requestId !== botRequestIdRef.current ||
+              outcomeRef.current
+            ) {
+              return;
+            }
+            applyMove(
+              event.data.move.row,
+              event.data.move.col,
+              botColorActive,
+              false
+            );
+          };
+          worker.onerror = () => {
+            worker.terminate();
+            if (botWorkerRef.current === worker) {
+              botWorkerRef.current = null;
+            }
+            runFallback(boardCopy);
+          };
+          worker.postMessage({
+            requestId,
+            board: boardCopy,
+            botPlayer: botColorActive,
+            difficulty: aiDiff,
+          });
+          return;
+        } catch {
+          // Graceful fallback to main-thread timer if Worker fails to initialize
+        }
+      }
+
+      runFallback(boardCopy);
     }, delayMs);
 
     return () => {
+      botRequestIdRef.current += 1;
       if (botTimerRef.current !== null) {
         window.clearTimeout(botTimerRef.current);
         botTimerRef.current = null;
