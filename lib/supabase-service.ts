@@ -504,8 +504,13 @@ function normalizeRoomRow(row: Record<string, unknown>): SupabaseRoom {
     }));
 
   const statusVal = String(row.status || 'waiting');
-  const status: 'waiting' | 'playing' | 'finished' =
-    statusVal === 'playing' || statusVal === 'finished' ? statusVal : 'waiting';
+  const status: 'waiting' | 'playing' | 'finished' | 'cancelled' | 'expired' =
+    statusVal === 'playing' ||
+    statusVal === 'finished' ||
+    statusVal === 'cancelled' ||
+    statusVal === 'expired'
+      ? statusVal
+      : 'waiting';
 
   const stake = Number(row.stake ?? MIN_BET);
   const breakdown = computeBetBreakdown(stake, true);
@@ -574,6 +579,8 @@ function normalizeRoomRow(row: Record<string, unknown>): SupabaseRoom {
     winner_payout: resolvedPayout,
     payout: resolvedPayout,
     status,
+    is_public: Boolean(row.is_public),
+    expires_at: row.expires_at ? String(row.expires_at) : null,
     moves,
     current_turn: Number(row.current_turn) === 2 ? 2 : 1,
     winner_id: winnerId,
@@ -618,7 +625,8 @@ function parseRoomRpcResponse(data: unknown): {
 
 export async function createSupabaseRoom(
   profile: UserProfile,
-  stake: number
+  stake: number,
+  isPublic = false
 ): Promise<{ room: SupabaseRoom | null; newBalance?: number | null; error?: string }> {
   if (!supabase) return { room: null, error: SUPABASE_MISSING_CONFIG_MSG };
 
@@ -634,10 +642,34 @@ export async function createSupabaseRoom(
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const code = generateRoomCode();
-    const { data, error } = await supabase.rpc('create_room', {
+    let { data, error } = await supabase.rpc('create_room', {
       p_stake: safeStake,
       p_code: code,
+      p_is_public: isPublic,
     });
+
+    // Safe compatibility fallback for PRIVATE rooms if DB still has 2-arg create_room
+    if (error && !isPublic) {
+      const lower = (error.message || '').toLowerCase();
+      if (lower.includes('p_is_public') || lower.includes('could not find the function')) {
+        const retry = await supabase.rpc('create_room', {
+          p_stake: safeStake,
+          p_code: code,
+        });
+        data = retry.data;
+        error = retry.error;
+      }
+    } else if (error && isPublic) {
+      const lower = (error.message || '').toLowerCase();
+      if (lower.includes('p_is_public') || lower.includes('could not find the function')) {
+        console.error('[Tizè create_room public] RPC poko mete ajou:', error);
+        return {
+          room: null,
+          error:
+            'Fonksyon Supabase create_room poko mete ajou pou Defi Piblik (manke p_is_public). Kouri nouvo SQL la nan Supabase SQL Editor.',
+        };
+      }
+    }
 
     if (!error) {
       const parsed = parseRoomRpcResponse(data);
@@ -739,13 +771,26 @@ export async function joinSupabaseRoom(
 }
 
 export async function cancelSupabaseRoom(
-  roomId: string
+  roomId: string,
+  nextStatus: 'cancelled' | 'expired' = 'cancelled'
 ): Promise<{ ok: boolean; newBalance?: number | null; error?: string }> {
   if (!supabase) return { ok: false, error: SUPABASE_MISSING_CONFIG_MSG };
 
-  const { data, error } = await supabase.rpc('cancel_waiting_room', {
+  let { data, error } = await supabase.rpc('cancel_waiting_room', {
     p_room_id: roomId,
+    p_next_status: nextStatus,
   });
+
+  if (error) {
+    const lower = (error.message || '').toLowerCase();
+    if (lower.includes('p_next_status') || lower.includes('could not find the function')) {
+      const retry = await supabase.rpc('cancel_waiting_room', {
+        p_room_id: roomId,
+      });
+      data = retry.data;
+      error = retry.error;
+    }
+  }
 
   if (error) {
     console.error('[Tizè cancel_waiting_room] Erè RPC:', error);
@@ -765,6 +810,46 @@ export async function cancelSupabaseRoom(
       : null;
 
   return { ok: true, newBalance };
+}
+
+export async function fetchActivePublicChallenges(
+  excludeUserId: string
+): Promise<SupabaseRoom[]> {
+  if (!supabase) return [];
+
+  const nowIso = new Date().toISOString();
+  const { data, error } = await supabase
+    .from('rooms')
+    .select('*')
+    .eq('is_public', true)
+    .eq('status', 'waiting')
+    .is('guest_id', null)
+    .gt('expires_at', nowIso)
+    .neq('host_id', excludeUserId)
+    .order('created_at', { ascending: false })
+    .limit(10);
+
+  if (error) {
+    const lower = (error.message || '').toLowerCase();
+    if (lower.includes('is_public') || lower.includes('expires_at')) {
+      console.warn('[Tizè public challenges] Kolòn is_public/expires_at poko egziste nan rooms.');
+      return [];
+    }
+    console.warn('[Tizè fetchActivePublicChallenges] Erè:', error.message);
+    return [];
+  }
+
+  if (!Array.isArray(data)) return [];
+  return data
+    .map((row) => normalizeRoomRow(row as Record<string, unknown>))
+    .filter(
+      (r) =>
+        r.is_public === true &&
+        r.status === 'waiting' &&
+        !r.guest_id &&
+        r.host_id !== excludeUserId &&
+        (!r.expires_at || new Date(r.expires_at).getTime() > Date.now())
+    );
 }
 
 export async function fetchSupabaseRoomByCode(
@@ -987,6 +1072,69 @@ export function subscribeToSupabaseRoom(
       (payload) => {
         if (payload.new) {
           onRoomEvent(normalizeRoomRow(payload.new as Record<string, unknown>));
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
+    supabase?.removeChannel(channel);
+  };
+}
+
+export function subscribeToPublicChallenges(
+  onRoomEvent: (room: SupabaseRoom) => void,
+  onRoomDeleted?: (roomId: string) => void
+): () => void {
+  if (!supabase) return () => {};
+
+  const channel = supabase
+    .channel('tize-public-challenges')
+    .on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'rooms',
+        filter: 'is_public=eq.true',
+      },
+      (payload) => {
+        if (payload.new) {
+          const room = normalizeRoomRow(payload.new as Record<string, unknown>);
+          if (room.is_public === true) {
+            onRoomEvent(room);
+          }
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'rooms',
+        filter: 'is_public=eq.true',
+      },
+      (payload) => {
+        if (payload.new) {
+          const room = normalizeRoomRow(payload.new as Record<string, unknown>);
+          if (room.is_public === true) {
+            onRoomEvent(room);
+          }
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: 'DELETE',
+        schema: 'public',
+        table: 'rooms',
+      },
+      (payload) => {
+        const oldRow = payload.old as Record<string, unknown> | null;
+        if (oldRow?.id && onRoomDeleted) {
+          onRoomDeleted(String(oldRow.id));
         }
       }
     )

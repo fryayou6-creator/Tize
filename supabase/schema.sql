@@ -102,6 +102,14 @@ alter table public.rooms add column if not exists winner_username text;
 alter table public.rooms add column if not exists payout integer not null default 0;
 alter table public.rooms add column if not exists finished_at timestamptz;
 alter table public.rooms add column if not exists turn_started_at timestamptz default now();
+alter table public.rooms add column if not exists is_public boolean not null default false;
+alter table public.rooms add column if not exists expires_at timestamptz;
+
+-- Pèmèt status 'cancelled' ak 'expired' pou Defi Piblik (5 minit)
+alter table public.rooms drop constraint if exists rooms_status_check;
+alter table public.rooms
+  add constraint rooms_status_check
+  check (status in ('waiting', 'playing', 'finished', 'cancelled', 'expired'));
 
 -- Ranpli pot/frè/peman/winner_username/finished_at pou ansyen chanm ki pa t gen kolòn sa yo
 update public.rooms
@@ -195,11 +203,16 @@ create policy "Admin ka rejte oswa mete demann ajou"
     exists (select 1 from public.profiles where id = auth.uid() and is_admin = true)
   );
 
--- 4. RPC: create_room(p_stake, p_code)
+-- 4. RPC: create_room(p_stake, p_code, p_is_public)
 -- Verifye balans lan, bloke miz jwè ki kreye chanm nan (atomik), epi kreye chanm nan.
+-- Si p_is_public = true, li mete expires_at = now() + 5 minit (Defi Piblik).
+-- Si p_is_public = false (defo), chanm nan rete prive pou 2 zanmi ki pataje kòd la.
+drop function if exists public.create_room(integer, text);
+
 create or replace function public.create_room(
   p_stake integer,
-  p_code text
+  p_code text,
+  p_is_public boolean default false
 )
 returns jsonb
 language plpgsql
@@ -215,6 +228,8 @@ declare
   v_fee integer;
   v_payout integer;
   v_new_balance integer;
+  v_is_public boolean := coalesce(p_is_public, false);
+  v_expires_at timestamptz := case when v_is_public then now() + interval '5 minutes' else null end;
 begin
   if v_uid is null then
     raise exception 'Ou dwe konekte anvan ou kreye yon chanm.';
@@ -259,7 +274,10 @@ begin
     pot,
     fee,
     winner_payout,
+    payout,
     status,
+    is_public,
+    expires_at,
     moves,
     current_turn,
     turn_started_at,
@@ -273,7 +291,10 @@ begin
     v_pot,
     v_fee,
     v_payout,
+    v_payout,
     'waiting',
+    v_is_public,
+    v_expires_at,
     '[]'::jsonb,
     1,
     now(),
@@ -288,8 +309,8 @@ begin
 end;
 $$;
 
-revoke execute on function public.create_room(integer, text) from public, anon;
-grant execute on function public.create_room(integer, text) to authenticated;
+revoke execute on function public.create_room(integer, text, boolean) from public, anon;
+grant execute on function public.create_room(integer, text, boolean) to authenticated;
 
 -- 5. RPC: join_room_by_code(p_code)
 -- Normalizasyon kòd la, verifikasyon balans + chanm plen/fèmen, debi atomik miz dezyèm jwè a (san doub debi).
@@ -354,6 +375,24 @@ begin
     return jsonb_build_object(
       'ok', false,
       'error', 'Chanm sa a deja plen (2 jwè).'
+    );
+  end if;
+
+  if v_room.status = 'cancelled' then
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Kreyatè a deja anile defi sa a.'
+    );
+  end if;
+
+  if v_room.status = 'expired' or (v_room.is_public = true and v_room.status = 'waiting' and v_room.expires_at is not null and v_room.expires_at <= now()) then
+    if v_room.status = 'waiting' and v_room.guest_id is null then
+      update public.profiles set balance = balance + v_room.stake where id = v_room.host_id;
+      update public.rooms set status = 'expired', updated_at = now() where id = v_room.id and status = 'waiting';
+    end if;
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Defi piblik sa a deja ekspire (5 minit yo fini).'
     );
   end if;
 
@@ -424,10 +463,14 @@ $$;
 revoke execute on function public.join_room_by_code(text) from public, anon;
 grant execute on function public.join_room_by_code(text) to authenticated;
 
--- 6. RPC: cancel_waiting_room(p_room_id)
+-- 6. RPC: cancel_waiting_room(p_room_id, p_next_status)
 -- Ranbouse miz host la yon sèl fwa si okenn advèsè poko antre.
+-- Sèvi ak 'cancelled' lè itilizatè a anile, oswa 'expired' lè 5 minit yo fini.
+drop function if exists public.cancel_waiting_room(uuid);
+
 create or replace function public.cancel_waiting_room(
-  p_room_id uuid
+  p_room_id uuid,
+  p_next_status text default 'cancelled'
 )
 returns jsonb
 language plpgsql
@@ -438,6 +481,7 @@ declare
   v_uid uuid := auth.uid();
   v_room public.rooms%rowtype;
   v_new_balance integer;
+  v_target_status text := case when lower(trim(coalesce(p_next_status, ''))) = 'expired' then 'expired' else 'cancelled' end;
 begin
   if v_uid is null then
     raise exception 'Ou dwe konekte pou anile chanm sa a.';
@@ -456,7 +500,7 @@ begin
     raise exception 'Sèlman moun ki kreye chanm nan ki ka anile li.';
   end if;
 
-  if v_room.status = 'finished' then
+  if v_room.status in ('finished', 'cancelled', 'expired') then
     select balance into v_new_balance from public.profiles where id = v_uid;
     return jsonb_build_object(
       'status', 'already_cancelled',
@@ -469,27 +513,38 @@ begin
     raise exception 'Ou pa ka anile chanm sa a paske yon advèsè deja antre.';
   end if;
 
+  update public.rooms
+  set status = v_target_status,
+      winner_id = null,
+      updated_at = now()
+  where id = p_room_id
+    and status = 'waiting'
+    and guest_id is null;
+
+  if not found then
+    select balance into v_new_balance from public.profiles where id = v_uid;
+    return jsonb_build_object(
+      'status', 'already_cancelled',
+      'refunded', 0,
+      'new_balance', v_new_balance
+    );
+  end if;
+
   update public.profiles
   set balance = balance + v_room.stake
   where id = v_uid
   returning balance into v_new_balance;
 
-  update public.rooms
-  set status = 'finished',
-      winner_id = null,
-      updated_at = now()
-  where id = p_room_id;
-
   return jsonb_build_object(
-    'status', 'cancelled',
+    'status', v_target_status,
     'refunded', v_room.stake,
     'new_balance', v_new_balance
   );
 end;
 $$;
 
-revoke execute on function public.cancel_waiting_room(uuid) from public, anon;
-grant execute on function public.cancel_waiting_room(uuid) to authenticated;
+revoke execute on function public.cancel_waiting_room(uuid, text) from public, anon;
+grant execute on function public.cancel_waiting_room(uuid, text) to authenticated;
 
 -- 7. RPC: settle_room(p_room_id, p_winner_id, p_winner_username)
 -- Regle yon chanm anliy yon sèl fwa sèlman (100% atomik & idempotent):

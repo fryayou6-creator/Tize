@@ -124,7 +124,9 @@ export interface SupabaseRoom {
   pot: number;
   fee: number;
   winner_payout: number;
-  status: 'waiting' | 'playing' | 'finished';
+  status: 'waiting' | 'playing' | 'finished' | 'cancelled' | 'expired';
+  is_public?: boolean;
+  expires_at?: string | null;
   moves: OnlineRoomMove[];
   current_turn: Player;
   winner_id: string | null;

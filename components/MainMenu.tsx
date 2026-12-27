@@ -8,6 +8,7 @@ import {
   Bot,
   Globe,
   Play,
+  Radio,
   ShieldAlert,
   Users,
 } from 'lucide-react';
@@ -26,6 +27,7 @@ interface MainMenuProps {
   onStartBotFree: (difficulty: BotDifficulty) => void;
   onOpenBetBot: () => void;
   onOpenBetOnline: () => void;
+  onOpenPublicChallenge: () => void;
   onOpenWallet: (tab: 'deposit' | 'withdraw') => void;
   onOpenRules: () => void;
   onOpenHistory: () => void;
@@ -96,6 +98,7 @@ export default function MainMenu({
   onStartBotFree,
   onOpenBetBot,
   onOpenBetOnline,
+  onOpenPublicChallenge,
   onOpenWallet,
   onOpenRules,
   onOpenHistory,
@@ -293,7 +296,7 @@ export default function MainMenu({
               </span>
             </button>
 
-            {/* Online 2-Player Betting */}
+            {/* Private Online 2-Player Room (Friends by code — is_public: false) */}
             <button
               type="button"
               onClick={onOpenBetOnline}
@@ -304,14 +307,36 @@ export default function MainMenu({
                   <Globe className="h-5 w-5" />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="text-base font-bold text-white">Pari Enliy</h3>
+                  <h3 className="text-base font-bold text-white">Pari Enliy · Prive</h3>
                   <p className="mt-0.5 text-sm text-[#a1a1aa] leading-snug">
-                    Kreye oswa antre nan yon chanm ak kòd. Ganyan an pran 90% nan pòt la.
+                    Chanm prive ant zanmi ak kòd. Pa voye notifikasyon bay lòt jwè.
                   </p>
                 </div>
               </div>
               <span className="text-xs font-semibold text-[#e50914] group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
-                Chanm
+                Kòd
+              </span>
+            </button>
+
+            {/* NEW: Public Challenge (is_public: true, 5-min expiry, notifies all online users) */}
+            <button
+              type="button"
+              onClick={onOpenPublicChallenge}
+              className="group w-full flex items-center justify-between gap-4 rounded-xl bg-[#1a0b0d] hover:bg-[#230e11] border border-[#e50914]/45 hover:border-[#e50914] p-4 text-left transition active:scale-[0.99]"
+            >
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-[#e50914] text-white shadow-md shadow-[#e50914]/30">
+                  <Radio className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-white">Defi Piblik</h3>
+                  <p className="mt-0.5 text-sm text-[#d4d4d8] leading-snug">
+                    Jwenn yon jwè pou defye an dirèk (5 minit pou yon moun aksepte).
+                  </p>
+                </div>
+              </div>
+              <span className="text-xs font-bold text-[#e50914] group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
+                Defye
               </span>
             </button>
 
