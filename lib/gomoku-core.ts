@@ -68,6 +68,34 @@ export function checkWinAtMove(
   return null;
 }
 
+/**
+ * Reconstructs a board from a room moves array and immediately checks whether
+ * any player has aligned 5 or more consecutive pieces.
+ */
+export function checkWinnerFromMoves(
+  moves: ReadonlyArray<{ row: number; col: number; player: Player }>
+): { board: Int8Array; winResult: WinResult | null } {
+  const board = createEmptyBoard();
+  let winResult: WinResult | null = null;
+
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
+    if (!m || m.row < 0 || m.row >= BOARD_SIZE || m.col < 0 || m.col >= BOARD_SIZE) {
+      continue;
+    }
+    const p: Player = m.player === 2 ? 2 : 1;
+    board[m.row * BOARD_SIZE + m.col] = p;
+    if (!winResult && i >= WIN_LENGTH - 1) {
+      const check = checkWinAtMove(board, m.row, m.col, p);
+      if (check) {
+        winResult = check;
+      }
+    }
+  }
+
+  return { board, winResult };
+}
+
 export function computeBetBreakdown(stake: number, isOnline: boolean) {
   const safeStake = Math.max(0, Math.round(stake));
   const pot = safeStake * 2;

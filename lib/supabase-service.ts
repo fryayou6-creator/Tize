@@ -569,11 +569,30 @@ export async function appendSupabaseMove(
 export async function finishSupabaseMatch(
   roomId: string,
   winnerId: string | null,
-  movesCount: number
-): Promise<{ ok: boolean; error?: string }> {
+  movesCount: number,
+  reason: 'five_in_a_row' | 'timeout' | 'draw' = 'five_in_a_row'
+): Promise<{
+  ok: boolean;
+  alreadyFinished?: boolean;
+  winnerId?: string | null;
+  winnerPayout?: number | null;
+  error?: string;
+}> {
   if (!supabase) return { ok: false, error: SUPABASE_MISSING_CONFIG_MSG };
 
-  if (winnerId !== null && movesCount < 9) {
+  if (reason === 'timeout') {
+    if (!winnerId || movesCount < 1) {
+      console.warn('[Tizè finish_match] Bloke forfè prematire (0 kou oswa san ganyan):', {
+        roomId,
+        winnerId,
+        movesCount,
+      });
+      return {
+        ok: false,
+        error: 'Pa ka deklare forfè tan fini anvan premye kou a jwe.',
+      };
+    }
+  } else if (winnerId !== null && movesCount < 9) {
     console.warn('[Tizè finish_match] Bloke apèl prematire (< 9 kou):', {
       roomId,
       winnerId,
@@ -583,9 +602,7 @@ export async function finishSupabaseMatch(
       ok: false,
       error: `Enposib pou fini match la ak ${movesCount} kou (minimòm 9 kou nesesè).`,
     };
-  }
-
-  if (winnerId === null && movesCount < 2500) {
+  } else if (winnerId === null && movesCount < 2500) {
     console.warn('[Tizè finish_match] Bloke egalite prematire (< 2500 kou):', {
       roomId,
       movesCount,
@@ -596,10 +613,36 @@ export async function finishSupabaseMatch(
     };
   }
 
-  const { data, error } = await supabase.rpc('finish_match', {
+  let { data, error } = await supabase.rpc('finish_match', {
     p_room_id: roomId,
     p_winner_id: winnerId,
+    p_reason: reason,
   });
+
+  // Compatibility fallback if the deployed DB still has the 2-arg finish_match(p_room_id, p_winner_id)
+  if (error) {
+    const msgLower = (error.message || '').toLowerCase();
+    const isMissingReasonParam =
+      msgLower.includes('p_reason') ||
+      (msgLower.includes('could not find the function') &&
+        msgLower.includes('finish_match'));
+
+    if (isMissingReasonParam && reason !== 'timeout') {
+      const retry = await supabase.rpc('finish_match', {
+        p_room_id: roomId,
+        p_winner_id: winnerId,
+      });
+      data = retry.data;
+      error = retry.error;
+    } else if (isMissingReasonParam && reason === 'timeout') {
+      console.error('[Tizè finish_match] RPC p_reason manke nan DB:', error);
+      return {
+        ok: false,
+        error:
+          'Fonksyon Supabase finish_match la poko mete ajou pou forfè 45s (manke paramèt p_reason). Kouri nouvo SQL la nan Supabase SQL Editor.',
+      };
+    }
+  }
 
   if (error) {
     console.error('[Tizè finish_match] Erè RPC:', error);
@@ -608,13 +651,13 @@ export async function finishSupabaseMatch(
       error: formatRoomRpcError(
         error,
         'finish_match',
-        'Nou pa rive finalize rezilta pari a sou sèvè a.'
+        error.message || 'Nou pa rive finalize rezilta pari a sou sèvè a.'
       ),
     };
   }
 
-  if (data && typeof data === 'object' && 'ok' in data) {
-    const rec = data as { ok?: unknown; error?: unknown };
+  if (data && typeof data === 'object') {
+    const rec = data as Record<string, unknown>;
     if (rec.ok === false) {
       const msg =
         typeof rec.error === 'string' && rec.error.trim().length > 0
@@ -623,6 +666,18 @@ export async function finishSupabaseMatch(
       console.error('[Tizè finish_match] Refize pa sèvè a:', rec);
       return { ok: false, error: msg };
     }
+
+    return {
+      ok: true,
+      alreadyFinished: rec.status === 'already_finished',
+      winnerId:
+        typeof rec.winner_id === 'string'
+          ? rec.winner_id
+          : rec.winner_id === null
+          ? null
+          : undefined,
+      winnerPayout: extractRpcNumber(rec.winner_payout),
+    };
   }
 
   return { ok: true };

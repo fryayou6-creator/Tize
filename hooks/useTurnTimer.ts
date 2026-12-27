@@ -39,19 +39,27 @@ export function useTurnTimer({
         ? nowInit
         : parsedStart;
 
+    let cancelled = false;
     let triggered = false;
+    const isMyTurn = currentTurnUserId === myUserId;
 
     const tick = async () => {
+      if (cancelled) return;
       const elapsedSec = Math.max(0, Math.floor((Date.now() - effectiveStartMs) / 1000));
       const remaining = Math.max(0, durationSeconds - elapsedSec);
 
       setSecondsLeft(remaining);
 
-      if (remaining === 0 && !triggered) {
-        triggered = true;
-        // Se sèlman jwè ki gen tou a ki voye forfè a
-        if (currentTurnUserId === myUserId) {
+      if (!triggered) {
+        if (isMyTurn && elapsedSec >= durationSeconds) {
+          triggered = true;
           await onTimeoutForfeit(myUserId, opponentUserId);
+        } else if (!isMyTurn && elapsedSec >= durationSeconds + 2) {
+          // If the opponent disconnected on mobile and couldn't send forfeit,
+          // the waiting player triggers settlement after a 2s grace buffer;
+          // the server RPC verifies the real elapsed clock before paying out.
+          triggered = true;
+          await onTimeoutForfeit(opponentUserId, myUserId);
         }
       }
     };
@@ -64,6 +72,7 @@ export function useTurnTimer({
     }, 1000);
 
     return () => {
+      cancelled = true;
       window.cancelAnimationFrame(rafId);
       clearInterval(interval);
     };
@@ -79,6 +88,6 @@ export function useTurnTimer({
 
   return {
     secondsLeft,
-    isDanger: secondsLeft <= 10,
+    isDanger: !isGameOver && secondsLeft <= 10,
   };
 }

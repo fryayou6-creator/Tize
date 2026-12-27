@@ -14,6 +14,7 @@ import {
 import { computeBotMove } from '@/lib/gomoku-ai';
 import {
   checkWinAtMove,
+  checkWinnerFromMoves,
   computeBetBreakdown,
   createEmptyBoard,
   TOTAL_CELLS,
@@ -345,14 +346,20 @@ export default function TizeApp() {
       matchPlayerColor: Player,
       movesCount: number,
       roomSnapshot?: SupabaseRoom | null,
-      triggerServerFinish?: boolean
+      triggerServerFinish?: boolean,
+      reason?: 'five_in_a_row' | 'timeout' | 'draw',
+      beforeFinishPromise?: Promise<{ ok: boolean; error?: string }>
     ) => {
+      if (outcomeRef.current) return;
+
       const isOnline = matchMode === 'bet_online';
       const isBetting = matchMode === 'bet_bot' || isOnline;
       const breakdown = computeBetBreakdown(matchStake, isOnline);
+      const resolvedReason: 'five_in_a_row' | 'timeout' | 'draw' =
+        winner === 'draw' ? 'draw' : reason ?? 'five_in_a_row';
 
       // It is mathematically impossible to align 5 pieces in fewer than 9 total moves
-      if (isOnline && winner !== 'draw' && movesCount < 9) {
+      if (isOnline && resolvedReason === 'five_in_a_row' && movesCount < 9) {
         console.warn('[Tizè bet_online] Ignored premature win before 9 moves:', {
           winner,
           movesCount,
@@ -360,17 +367,16 @@ export default function TizeApp() {
         });
         return;
       }
-      if (isOnline && winner === 'draw' && movesCount < TOTAL_CELLS) {
-        console.warn('[Tizè bet_online] Ignored premature draw before full board:', {
-          movesCount,
+      if (isOnline && resolvedReason === 'timeout' && movesCount < 1) {
+        console.warn('[Tizè bet_online] Ignored premature timeout at 0 moves:', {
           roomId: roomSnapshot?.id,
         });
         return;
       }
-      if (isOnline && roomSnapshot && roomSnapshot.status !== 'finished' && !triggerServerFinish) {
-        console.warn('[Tizè bet_online] Ignored win update while room is not finished:', {
-          status: roomSnapshot.status,
-          roomId: roomSnapshot.id,
+      if (isOnline && resolvedReason === 'draw' && movesCount < TOTAL_CELLS) {
+        console.warn('[Tizè bet_online] Ignored premature draw before full board:', {
+          movesCount,
+          roomId: roomSnapshot?.id,
         });
         return;
       }
@@ -462,30 +468,85 @@ export default function TizeApp() {
         }
       }
 
-      // Online Betting: call server RPC finish_match instead of modifying balance on client
+      const nextOutcome: MatchOutcome = {
+        winner,
+        winLine,
+        playerWon,
+        reason: resolvedReason,
+        stake: isBetting ? breakdown.stake : 0,
+        pot: isBetting ? breakdown.pot : 0,
+        fee: isBetting ? breakdown.fee : 0,
+        netChange,
+        payout,
+      };
+
+      // Online Betting: STOP the 45s timer and show Victory/Defeat immediately on both phones
+      // BEFORE awaiting network settlement/balance refresh.
       if (isOnline) {
+        outcomeRef.current = nextOutcome;
+        setOutcome(nextOutcome);
+        setShowResultModal(true);
+
+        if (playerWon === false) {
+          playLossSound(prefsRef.current.soundEnabled);
+        } else if (winner !== 'draw') {
+          playWinSound(prefsRef.current.soundEnabled);
+        }
+
+        const onlineEntry: MatchHistoryItem = {
+          id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          date: new Date().toISOString(),
+          mode: matchMode,
+          roomCode: roomSnapshot?.code,
+          winner,
+          playerColor: matchPlayerColor,
+          movesCount,
+          stake: breakdown.stake,
+          pot: breakdown.pot,
+          fee: breakdown.fee,
+          netChange,
+        };
+        setHistory((prev) => [onlineEntry, ...prev].slice(0, 100));
+
         if (
-          triggerServerFinish &&
           roomSnapshot &&
+          roomSnapshot.status !== 'finished' &&
+          (triggerServerFinish || resolvedReason === 'five_in_a_row' || resolvedReason === 'draw') &&
           finishCalledForRoomRef.current !== roomSnapshot.id
         ) {
           finishCalledForRoomRef.current = roomSnapshot.id;
-          const winnerId =
-            winner === 'draw'
-              ? null
-              : winner === 1
-              ? roomSnapshot.host_id
-              : roomSnapshot.guest_id;
-          const rpcRes = await finishSupabaseMatch(
-            roomSnapshot.id,
-            winnerId,
-            movesCount
-          );
-          if (!rpcRes.ok) {
-            finishCalledForRoomRef.current = null;
-            showErrorToast(
-              rpcRes.error || 'Nou pa rive finalize rezilta pari a sou sèvè a.'
+
+          if (beforeFinishPromise) {
+            const moveUpload = await beforeFinishPromise;
+            if (!moveUpload.ok) {
+              finishCalledForRoomRef.current = null;
+              console.error('[Tizè bet_online] Moving write failed before finish_match:', moveUpload.error);
+              showErrorToast(
+                moveUpload.error || 'Nou pa rive anrejistre dènye kou a sou sèvè a anvan reglaj la.'
+              );
+            }
+          }
+
+          if (finishCalledForRoomRef.current === roomSnapshot.id) {
+            const winnerId =
+              winner === 'draw'
+                ? null
+                : winner === 1
+                ? roomSnapshot.host_id
+                : roomSnapshot.guest_id;
+            const rpcRes = await finishSupabaseMatch(
+              roomSnapshot.id,
+              winnerId,
+              movesCount,
+              resolvedReason
             );
+            if (!rpcRes.ok) {
+              finishCalledForRoomRef.current = null;
+              console.error('[Tizè bet_online] finish_match echwe:', rpcRes.error);
+              showErrorToast(
+                rpcRes.error || 'Nou pa rive finalize rezilta pari a sou sèvè a.'
+              );
+            }
           }
         }
 
@@ -494,36 +555,25 @@ export default function TizeApp() {
         if (latestProfile) {
           await refreshProfileAndTransactions(latestProfile.id, latestProfile.email);
 
-          // For the non-finishing player, confirm balance again shortly after in case
-          // the opponent's finish_match RPC committed right after the winning move event.
-          if (!triggerServerFinish) {
-            const uid = latestProfile.id;
-            const uemail = latestProfile.email;
-            window.setTimeout(() => {
-              if (profileRef.current?.id === uid) {
-                void refreshProfileAndTransactions(uid, uemail);
-              }
-            }, 900);
-            window.setTimeout(() => {
-              if (profileRef.current?.id === uid) {
-                void refreshProfileAndTransactions(uid, uemail);
-              }
-            }, 2500);
-          }
+          // Confirm balance again shortly after in case the opponent's finish_match RPC
+          // committed milliseconds after the winning move event.
+          const uid = latestProfile.id;
+          const uemail = latestProfile.email;
+          window.setTimeout(() => {
+            if (profileRef.current?.id === uid) {
+              void refreshProfileAndTransactions(uid, uemail);
+            }
+          }, 900);
+          window.setTimeout(() => {
+            if (profileRef.current?.id === uid) {
+              void refreshProfileAndTransactions(uid, uemail);
+            }
+          }, 2500);
         }
+        return;
       }
 
-      const nextOutcome: MatchOutcome = {
-        winner,
-        winLine,
-        playerWon,
-        stake: isBetting ? breakdown.stake : 0,
-        pot: isBetting ? breakdown.pot : 0,
-        fee: isBetting ? breakdown.fee : 0,
-        netChange,
-        payout,
-      };
-
+      outcomeRef.current = nextOutcome;
       setOutcome(nextOutcome);
       setShowResultModal(true);
 
@@ -673,32 +723,82 @@ export default function TizeApp() {
     async (_loserId: string, winnerId: string) => {
       const roomSnap = activeRoomRef.current;
       const movesCount = movesRef.current.length;
-      // Never trigger finish_match/settlement before a valid match length (>= 9 moves)
+      // Never forfeit on 0 moves, already-finished rooms, or if a winner is already declared
       if (
         !roomSnap?.id ||
         roomSnap.status !== 'playing' ||
-        movesCount < 9 ||
+        outcomeRef.current ||
+        movesCount < 1 ||
         finishCalledForRoomRef.current === roomSnap.id
       ) {
         return;
       }
+
+      // First check if a 5-in-a-row winner already exists in moves before declaring timeout
+      const { winResult } = checkWinnerFromMoves(movesRef.current);
+      const currProfile = profileRef.current;
+      const myColor: Player =
+        currProfile && roomSnap.host_id === currProfile.id ? 1 : 2;
+      if (winResult && movesCount >= 9) {
+        void recordMatchAndSettle(
+          winResult.winner,
+          winResult.line,
+          'bet_online',
+          'hard',
+          roomSnap.stake,
+          myColor,
+          movesCount,
+          roomSnap,
+          true,
+          'five_in_a_row'
+        );
+        return;
+      }
+
       finishCalledForRoomRef.current = roomSnap.id;
 
-      const rpcRes = await finishSupabaseMatch(roomSnap.id, winnerId, movesCount);
+      const rpcRes = await finishSupabaseMatch(
+        roomSnap.id,
+        winnerId,
+        movesCount,
+        'timeout'
+      );
       if (!rpcRes.ok) {
         finishCalledForRoomRef.current = null;
+        console.error('[Tizè timeout] finish_match echwe:', rpcRes.error);
         showErrorToast(
           rpcRes.error || 'Nou pa rive finalize forfè tan fini an sou sèvè a.'
         );
         return;
       }
 
-      const currProfile = profileRef.current;
-      if (currProfile) {
-        await refreshProfileAndTransactions(currProfile.id, currProfile.email);
-      }
+      const resolvedWinnerId =
+        rpcRes.winnerId &&
+        (rpcRes.winnerId === roomSnap.host_id ||
+          rpcRes.winnerId === roomSnap.guest_id)
+          ? rpcRes.winnerId
+          : winnerId;
+      const winnerColor: Player =
+        resolvedWinnerId === roomSnap.host_id ? 1 : 2;
+
+      void recordMatchAndSettle(
+        winnerColor,
+        [],
+        'bet_online',
+        'hard',
+        roomSnap.stake,
+        myColor,
+        movesCount,
+        {
+          ...roomSnap,
+          status: 'finished',
+          winner_id: resolvedWinnerId,
+        },
+        false,
+        'timeout'
+      );
     },
-    [refreshProfileAndTransactions, showErrorToast]
+    [recordMatchAndSettle, showErrorToast]
   );
 
   const onlineCurrentTurnUserId =
@@ -877,6 +977,7 @@ export default function TizeApp() {
       playStoneSound(movingPlayer, prefsRef.current.soundEnabled);
 
       const roomSnap = activeRoomRef.current;
+      let moveUploadPromise: Promise<{ ok: boolean; error?: string }> | undefined;
 
       if (pushToSupabase && mode === 'bet_online' && roomSnap) {
         const remoteMoves: OnlineRoomMove[] = nextMoves.map((m) => ({
@@ -886,13 +987,16 @@ export default function TizeApp() {
           moveNumber: m.moveNumber,
           timestamp: Date.now(),
         }));
-        void appendSupabaseMove(roomSnap.id, remoteMoves, nextTurn).then((res) => {
-          if (!res.ok) {
-            showErrorToast(
-              res.error || 'Nou pa rive voye kou sa a sou sèvè Supabase la.'
-            );
+        moveUploadPromise = appendSupabaseMove(roomSnap.id, remoteMoves, nextTurn).then(
+          (res) => {
+            if (!res.ok) {
+              showErrorToast(
+                res.error || 'Nou pa rive voye kou sa a sou sèvè Supabase la.'
+              );
+            }
+            return res;
           }
-        });
+        );
       }
 
       const winResult = checkWinAtMove(nextBoard, row, col, movingPlayer);
@@ -906,7 +1010,9 @@ export default function TizeApp() {
           playerColor,
           moveNumber,
           roomSnap,
-          pushToSupabase && mode === 'bet_online'
+          mode === 'bet_online',
+          'five_in_a_row',
+          moveUploadPromise
         );
         return true;
       }
@@ -921,7 +1027,9 @@ export default function TizeApp() {
           playerColor,
           moveNumber,
           roomSnap,
-          pushToSupabase && mode === 'bet_online'
+          mode === 'bet_online',
+          'draw',
+          moveUploadPromise
         );
         return true;
       }
@@ -966,63 +1074,59 @@ export default function TizeApp() {
         }
       }
 
-      // Sync incoming opponent moves live (supports single or batched catch-up moves)
+      // Sync incoming opponent moves live AND check full-board winner on EVERY update
       if (screen === 'playing' && mode === 'bet_online') {
+        const { board: checkedBoard, winResult: movesWin } = checkWinnerFromMoves(
+          updated.moves
+        );
+
         if (updated.moves.length > movesRef.current.length) {
-          const missing = updated.moves.slice(movesRef.current.length);
-          if (missing.length === 1) {
-            const latest = missing[0];
-            if (latest && latest.player !== myColor) {
-              applyMove(latest.row, latest.col, latest.player, false);
+          const syncedMoves: MoveRecord[] = [];
+          for (const m of updated.moves) {
+            if (m.row >= 0 && m.row < 50 && m.col >= 0 && m.col < 50) {
+              syncedMoves.push({
+                row: m.row,
+                col: m.col,
+                player: m.player,
+                moveNumber: m.moveNumber || syncedMoves.length + 1,
+              });
             }
-          } else {
-            const syncedBoard = createEmptyBoard();
-            const syncedMoves: MoveRecord[] = [];
-            for (const m of updated.moves) {
-              if (m.row >= 0 && m.row < 50 && m.col >= 0 && m.col < 50) {
-                syncedBoard[m.row * 50 + m.col] = m.player;
-                syncedMoves.push({
-                  row: m.row,
-                  col: m.col,
-                  player: m.player,
-                  moveNumber: m.moveNumber || syncedMoves.length + 1,
-                });
-              }
-            }
-            setBoard(syncedBoard);
-            setMoves(syncedMoves);
-            const lastSynced = syncedMoves[syncedMoves.length - 1];
-            const winCheck =
-              lastSynced && syncedMoves.length >= 9
-                ? checkWinAtMove(
-                    syncedBoard,
-                    lastSynced.row,
-                    lastSynced.col,
-                    lastSynced.player
-                  )
-                : null;
-            if (winCheck && !outcomeRef.current) {
-              void recordMatchAndSettle(
-                winCheck.winner,
-                winCheck.line,
-                'bet_online',
-                'hard',
-                updated.stake,
-                myColor,
-                syncedMoves.length,
-                updated,
-                false
-              );
-            } else {
-              setCurrentPlayer(
-                updated.current_turn || (syncedMoves.length % 2 === 0 ? 1 : 2)
-              );
-            }
+          }
+          const latest = syncedMoves[syncedMoves.length - 1];
+          boardRef.current = checkedBoard;
+          movesRef.current = syncedMoves;
+          setBoard(checkedBoard);
+          setMoves(syncedMoves);
+
+          if (latest && latest.player !== myColor) {
+            playStoneSound(latest.player, prefsRef.current.soundEnabled);
+          }
+
+          if (!movesWin) {
+            setCurrentPlayer(
+              updated.current_turn || (syncedMoves.length % 2 === 0 ? 1 : 2)
+            );
           }
         }
 
-        // Only open the end-of-match screen when the room is strictly finished,
-        // has a valid winner_id (or a genuine full-board draw), AND has >= 9 moves.
+        // Immediate 5-in-a-row detection: stop 45s timer and show Victory/Defeat on BOTH phones
+        if (movesWin && updated.moves.length >= 9 && !outcomeRef.current) {
+          void recordMatchAndSettle(
+            movesWin.winner,
+            movesWin.line,
+            'bet_online',
+            'hard',
+            updated.stake,
+            myColor,
+            updated.moves.length,
+            updated,
+            updated.status !== 'finished',
+            'five_in_a_row'
+          );
+          return;
+        }
+
+        // Server finished state (supports both 5-in-a-row and server-validated 45s timeout)
         const hasValidWinnerId = Boolean(
           updated.winner_id &&
             (updated.winner_id === updated.host_id ||
@@ -1034,24 +1138,29 @@ export default function TizeApp() {
         if (
           updated.status === 'finished' &&
           !outcomeRef.current &&
-          updated.moves.length >= 9 &&
-          (hasValidWinnerId || isFullBoardDraw)
+          ((hasValidWinnerId && updated.moves.length >= 1) || isFullBoardDraw)
         ) {
           const remoteWinner: Player | 'draw' = isFullBoardDraw
             ? 'draw'
             : updated.winner_id === updated.host_id
             ? 1
             : 2;
+          const finishReason: 'five_in_a_row' | 'timeout' | 'draw' = isFullBoardDraw
+            ? 'draw'
+            : movesWin
+            ? 'five_in_a_row'
+            : 'timeout';
           void recordMatchAndSettle(
             remoteWinner,
-            [],
+            movesWin?.line ?? [],
             'bet_online',
             'hard',
             updated.stake,
             myColor,
             updated.moves.length,
             updated,
-            false
+            false,
+            finishReason
           );
         }
       }
@@ -1061,7 +1170,6 @@ export default function TizeApp() {
       screen,
       mode,
       enterOnlineMatch,
-      applyMove,
       refreshProfileAndTransactions,
       recordMatchAndSettle,
     ]
@@ -1070,35 +1178,59 @@ export default function TizeApp() {
   // Real-time Supabase channel subscription on rooms table filtered by code
   const activeRoomCode = activeRoom?.code ?? null;
   const activeRoomStatus = activeRoom?.status ?? null;
+  const hasMatchOutcome = Boolean(outcome);
 
   useEffect(() => {
     if (!activeRoomCode) return;
     return subscribeToSupabaseRoom(activeRoomCode, handleRemoteRoomUpdate);
   }, [activeRoomCode, handleRemoteRoomUpdate]);
 
-  // Lightweight fallback polling while waiting in lobby so both phones start reliably
-  // even if a mobile Realtime event is delayed or reconnects.
+  // Fallback polling during BOTH 'waiting' (every 3s) AND 'playing' (every 2.5s)
+  // so spotty mobile networks never miss a join, move, 5-in-a-row win, or finished state.
   useEffect(() => {
-    if (!activeRoomCode || activeRoomStatus !== 'waiting') return;
+    if (!activeRoomCode) return;
+    const shouldPollWaiting = activeRoomStatus === 'waiting';
+    const shouldPollPlaying = activeRoomStatus === 'playing' && !hasMatchOutcome;
+    if (!shouldPollWaiting && !shouldPollPlaying) return;
+
     let cancelled = false;
+    const pollMs = shouldPollPlaying ? 2500 : 3000;
 
     const poll = async () => {
-      const { room } = await fetchSupabaseRoomByCode(activeRoomCode);
-      if (cancelled || !room) return;
-      if (room.status !== 'waiting' || room.guest_id) {
+      const { room, error } = await fetchSupabaseRoomByCode(activeRoomCode);
+      if (cancelled) return;
+      if (error) {
+        console.warn('[Tizè polling] Erè pandan lekti chanm nan:', error);
+        return;
+      }
+      if (!room) return;
+
+      const curr = activeRoomRef.current;
+      if (shouldPollWaiting) {
+        if (room.status !== 'waiting' || room.guest_id) {
+          handleRemoteRoomUpdate(room);
+        }
+      } else if (
+        !curr ||
+        room.status !== curr.status ||
+        room.moves.length !== curr.moves.length ||
+        room.current_turn !== curr.current_turn ||
+        room.winner_id !== curr.winner_id ||
+        (room.moves.length >= 9 && checkWinnerFromMoves(room.moves).winResult !== null)
+      ) {
         handleRemoteRoomUpdate(room);
       }
     };
 
     const intervalId = window.setInterval(() => {
       void poll();
-    }, 3000);
+    }, pollMs);
 
     return () => {
       cancelled = true;
       window.clearInterval(intervalId);
     };
-  }, [activeRoomCode, activeRoomStatus, handleRemoteRoomUpdate]);
+  }, [activeRoomCode, activeRoomStatus, hasMatchOutcome, handleRemoteRoomUpdate]);
 
   const isBotMatchActive =
     screen === 'playing' &&
@@ -1581,7 +1713,7 @@ export default function TizeApp() {
               </div>
             </div>
           </div>
-{mode === 'bet_online' && (
+{mode === 'bet_online' && !outcome && activeRoom?.status === 'playing' && moves.length > 0 && (
   <div className="flex justify-center py-1">
     <span
       className={
@@ -1721,6 +1853,7 @@ export default function TizeApp() {
         outcome &&
         (mode !== 'bet_online' ||
           outcome.winner === 'draw' ||
+          (outcome.reason === 'timeout' && moves.length >= 1) ||
           moves.length >= 9) && (
           <ResultModal
             outcome={outcome}

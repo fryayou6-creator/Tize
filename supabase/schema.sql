@@ -428,15 +428,20 @@ $$;
 revoke execute on function public.cancel_waiting_room(uuid) from public, anon;
 grant execute on function public.cancel_waiting_room(uuid) to authenticated;
 
--- 7. RPC: finish_match(p_room_id, p_winner_id)
+-- 7. RPC: finish_match(p_room_id, p_winner_id, p_reason)
 -- Piske miz tou de jwè yo deja bloke nan create_room / join_room_by_code:
 --   - Refize tout apèl si chanm nan pa nan eta 'playing' oswa pa gen 2 jwè.
---   - Refize tout viktwa si jsonb_array_length(moves) < 9 (enposib pou gen 5 pyon aliyen).
---   - Refize tout egalite si griy la poko plen (< 2500 kou).
---   - Fè tranzisyon status = 'finished' ANVAN kredi pou garanti zero doub peman.
+--   - Pou 'five_in_a_row': egzije jsonb_array_length(moves) >= 9.
+--   - Pou 'timeout': egzije jsonb_array_length(moves) >= 1, sèvè a verifye >= 45s
+--     depi turn_started_at, epi ganyan an pa ka se jwè ki gen tou an.
+--   - Pou egalite (p_winner_id is null): egzije griy la plen (>= 2500 kou).
+--   - Fè tranzisyon status = 'finished' ANVAN kredi pou garanti zero doub peman (100% idempotent).
+drop function if exists public.finish_match(uuid, uuid);
+
 create or replace function public.finish_match(
   p_room_id uuid,
-  p_winner_id uuid
+  p_winner_id uuid,
+  p_reason text default 'five_in_a_row'
 )
 returns jsonb
 language plpgsql
@@ -447,6 +452,9 @@ declare
   v_uid uuid := auth.uid();
   v_room public.rooms%rowtype;
   v_moves_count integer;
+  v_on_turn_id uuid;
+  v_reason text := coalesce(nullif(trim(lower(p_reason)), ''), 'five_in_a_row');
+  v_turn_ref timestamptz;
   v_pot integer;
   v_fee integer;
   v_payout integer;
@@ -481,7 +489,8 @@ begin
     return jsonb_build_object(
       'ok', true,
       'status', 'already_finished',
-      'winner_id', v_room.winner_id
+      'winner_id', v_room.winner_id,
+      'winner_payout', v_room.winner_payout
     );
   end if;
 
@@ -502,11 +511,36 @@ begin
       );
     end if;
 
-    if v_moves_count < 9 then
-      return jsonb_build_object(
-        'ok', false,
-        'error', format('Enposib pou deklare yon ganyan ak %s kou (minimòm 9 kou nesesè).', v_moves_count)
-      );
+    if v_reason = 'timeout' then
+      if v_moves_count < 1 then
+        return jsonb_build_object(
+          'ok', false,
+          'error', 'Pa ka deklare forfè tan fini anvan premye kou a jwe.'
+        );
+      end if;
+
+      v_on_turn_id := case when v_room.current_turn = 1 then v_room.host_id else v_room.guest_id end;
+      if p_winner_id = v_on_turn_id then
+        return jsonb_build_object(
+          'ok', false,
+          'error', 'Jwè ki gen tou a pa ka genyen pa forfè tan fini.'
+        );
+      end if;
+
+      v_turn_ref := coalesce(v_room.turn_started_at, v_room.updated_at);
+      if now() < v_turn_ref + interval '44 seconds' then
+        return jsonb_build_object(
+          'ok', false,
+          'error', 'Tan 45 segonn lan poko fini sou sèvè a.'
+        );
+      end if;
+    else
+      if v_moves_count < 9 then
+        return jsonb_build_object(
+          'ok', false,
+          'error', format('Enposib pou deklare yon ganyan ak %s kou (minimòm 9 kou nesesè).', v_moves_count)
+        );
+      end if;
     end if;
   else
     if v_moves_count < 2500 then
@@ -536,7 +570,8 @@ begin
     return jsonb_build_object(
       'ok', true,
       'status', 'already_finished',
-      'winner_id', v_room.winner_id
+      'winner_id', v_room.winner_id,
+      'winner_payout', v_room.winner_payout
     );
   end if;
 
@@ -553,6 +588,7 @@ begin
     'ok', true,
     'status', 'finished',
     'winner_id', p_winner_id,
+    'reason', v_reason,
     'pot', v_pot,
     'fee', v_fee,
     'winner_payout', v_payout,
@@ -561,8 +597,8 @@ begin
 end;
 $$;
 
-revoke execute on function public.finish_match(uuid, uuid) from public, anon;
-grant execute on function public.finish_match(uuid, uuid) to authenticated;
+revoke execute on function public.finish_match(uuid, uuid, text) from public, anon;
+grant execute on function public.finish_match(uuid, uuid, text) to authenticated;
 
 -- 8. RPC: approve_deposit(p_tx_id)
 -- Sèlman admin ka apwouve yon depo MonCash / NatCash epi ajoute montan an sou balans lan.
