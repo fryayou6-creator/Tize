@@ -44,7 +44,7 @@ import {
   fetchMySupabaseTransactions,
   fetchProfileById,
   fetchSupabaseRoomByCode,
-  finishSupabaseMatch,
+  settleSupabaseRoom,
   joinSupabaseRoom,
   loadOrCreateProfile,
   normalizeRoomCode,
@@ -534,18 +534,50 @@ export default function TizeApp() {
                 : winner === 1
                 ? roomSnapshot.host_id
                 : roomSnapshot.guest_id;
-            const rpcRes = await finishSupabaseMatch(
+            const winnerUsername =
+              winner === 'draw'
+                ? null
+                : winner === 1
+                ? roomSnapshot.host_username || 'Nwa'
+                : roomSnapshot.guest_username || 'Wouj';
+
+            const rpcRes = await settleSupabaseRoom(
               roomSnapshot.id,
               winnerId,
+              winnerUsername,
               movesCount,
               resolvedReason
             );
             if (!rpcRes.ok) {
               finishCalledForRoomRef.current = null;
-              console.error('[Tizè bet_online] finish_match echwe:', rpcRes.error);
+              console.error('[Tizè bet_online] settle_room echwe:', rpcRes.error);
               showErrorToast(
                 rpcRes.error || 'Nou pa rive finalize rezilta pari a sou sèvè a.'
               );
+            } else {
+              const settledPayout =
+                typeof rpcRes.payout === 'number' && rpcRes.payout > 0
+                  ? rpcRes.payout
+                  : breakdown.winnerPayout;
+              const settledAt = rpcRes.finishedAt || new Date().toISOString();
+              setActiveRoom((prev) =>
+                prev && prev.id === roomSnapshot.id
+                  ? {
+                      ...prev,
+                      status: 'finished',
+                      winner_id: rpcRes.winnerId ?? winnerId,
+                      winner_username: rpcRes.winnerUsername ?? winnerUsername,
+                      winner_payout: settledPayout,
+                      payout: settledPayout,
+                      finished_at: settledAt,
+                    }
+                  : prev
+              );
+              if (typeof rpcRes.newBalance === 'number') {
+                setProfile((prev) =>
+                  prev ? { ...prev, balance: rpcRes.newBalance! } : prev
+                );
+              }
             }
           }
         }
@@ -755,17 +787,31 @@ export default function TizeApp() {
         return;
       }
 
+      if (
+        !roomSnap.guest_id ||
+        roomSnap.guest_id === roomSnap.host_id ||
+        (winnerId !== roomSnap.host_id && winnerId !== roomSnap.guest_id)
+      ) {
+        return;
+      }
+
+      const winnerUsername =
+        winnerId === roomSnap.host_id
+          ? roomSnap.host_username || 'Nwa'
+          : roomSnap.guest_username || 'Wouj';
+
       finishCalledForRoomRef.current = roomSnap.id;
 
-      const rpcRes = await finishSupabaseMatch(
+      const rpcRes = await settleSupabaseRoom(
         roomSnap.id,
         winnerId,
+        winnerUsername,
         movesCount,
         'timeout'
       );
       if (!rpcRes.ok) {
         finishCalledForRoomRef.current = null;
-        console.error('[Tizè timeout] finish_match echwe:', rpcRes.error);
+        console.error('[Tizè timeout] settle_room echwe:', rpcRes.error);
         showErrorToast(
           rpcRes.error || 'Nou pa rive finalize forfè tan fini an sou sèvè a.'
         );
@@ -778,8 +824,36 @@ export default function TizeApp() {
           rpcRes.winnerId === roomSnap.guest_id)
           ? rpcRes.winnerId
           : winnerId;
+      const resolvedWinnerUsername =
+        rpcRes.winnerUsername ||
+        (resolvedWinnerId === roomSnap.host_id
+          ? roomSnap.host_username || 'Nwa'
+          : roomSnap.guest_username || 'Wouj');
       const winnerColor: Player =
         resolvedWinnerId === roomSnap.host_id ? 1 : 2;
+      const timeoutBreakdown = computeBetBreakdown(roomSnap.stake, true);
+      const settledPayout =
+        typeof rpcRes.payout === 'number' && rpcRes.payout > 0
+          ? rpcRes.payout
+          : timeoutBreakdown.winnerPayout;
+      const settledAt = rpcRes.finishedAt || new Date().toISOString();
+
+      if (typeof rpcRes.newBalance === 'number') {
+        setProfile((prev) =>
+          prev ? { ...prev, balance: rpcRes.newBalance! } : prev
+        );
+      }
+
+      const settledRoom: SupabaseRoom = {
+        ...roomSnap,
+        status: 'finished',
+        winner_id: resolvedWinnerId,
+        winner_username: resolvedWinnerUsername,
+        winner_payout: settledPayout,
+        payout: settledPayout,
+        finished_at: settledAt,
+      };
+      setActiveRoom(settledRoom);
 
       void recordMatchAndSettle(
         winnerColor,
@@ -789,11 +863,7 @@ export default function TizeApp() {
         roomSnap.stake,
         myColor,
         movesCount,
-        {
-          ...roomSnap,
-          status: 'finished',
-          winner_id: resolvedWinnerId,
-        },
+        settledRoom,
         false,
         'timeout'
       );
@@ -1049,24 +1119,44 @@ export default function TizeApp() {
         return;
       }
 
-      setActiveRoom(updated);
+      // Never allow guest_id / player_o to overwrite host_id / player_x
+      if (
+        currentRoom &&
+        currentRoom.host_id &&
+        updated.host_id !== currentRoom.host_id
+      ) {
+        console.warn('[Tizè bet_online] Ignored room update attempting to overwrite host_id:', {
+          currentHost: currentRoom.host_id,
+          incomingHost: updated.host_id,
+          code: updated.code,
+        });
+        return;
+      }
+
+      const safeRoom: SupabaseRoom =
+        updated.guest_id && updated.guest_id === updated.host_id
+          ? { ...updated, guest_id: null, guest_username: null }
+          : updated;
+
+      setActiveRoom(safeRoom);
       const currProfile = profileRef.current;
       if (!currProfile) return;
 
-      const myColor: Player = updated.host_id === currProfile.id ? 1 : 2;
+      const myColor: Player = safeRoom.host_id === currProfile.id ? 1 : 2;
 
       // Transition from waiting lobby to active match immediately when guest joins
       if (
-        updated.status === 'playing' &&
-        updated.guest_id &&
+        safeRoom.status === 'playing' &&
+        safeRoom.guest_id &&
+        safeRoom.guest_id !== safeRoom.host_id &&
         showOnlineModal
       ) {
-        enterOnlineMatch(updated, myColor);
+        enterOnlineMatch(safeRoom, myColor);
         return;
       }
 
       // Always refresh authoritative balance when the room finishes (even if user already left playing screen)
-      if (updated.status === 'finished') {
+      if (safeRoom.status === 'finished') {
         void refreshProfileAndTransactions(currProfile.id, currProfile.email);
         if (showOnlineModal && screen !== 'playing') {
           setActiveRoom(null);
@@ -1077,12 +1167,12 @@ export default function TizeApp() {
       // Sync incoming opponent moves live AND check full-board winner on EVERY update
       if (screen === 'playing' && mode === 'bet_online') {
         const { board: checkedBoard, winResult: movesWin } = checkWinnerFromMoves(
-          updated.moves
+          safeRoom.moves
         );
 
-        if (updated.moves.length > movesRef.current.length) {
+        if (safeRoom.moves.length > movesRef.current.length) {
           const syncedMoves: MoveRecord[] = [];
-          for (const m of updated.moves) {
+          for (const m of safeRoom.moves) {
             if (m.row >= 0 && m.row < 50 && m.col >= 0 && m.col < 50) {
               syncedMoves.push({
                 row: m.row,
@@ -1104,23 +1194,23 @@ export default function TizeApp() {
 
           if (!movesWin) {
             setCurrentPlayer(
-              updated.current_turn || (syncedMoves.length % 2 === 0 ? 1 : 2)
+              safeRoom.current_turn || (syncedMoves.length % 2 === 0 ? 1 : 2)
             );
           }
         }
 
         // Immediate 5-in-a-row detection: stop 45s timer and show Victory/Defeat on BOTH phones
-        if (movesWin && updated.moves.length >= 9 && !outcomeRef.current) {
+        if (movesWin && safeRoom.moves.length >= 9 && !outcomeRef.current) {
           void recordMatchAndSettle(
             movesWin.winner,
             movesWin.line,
             'bet_online',
             'hard',
-            updated.stake,
+            safeRoom.stake,
             myColor,
-            updated.moves.length,
-            updated,
-            updated.status !== 'finished',
+            safeRoom.moves.length,
+            safeRoom,
+            safeRoom.status !== 'finished',
             'five_in_a_row'
           );
           return;
@@ -1128,21 +1218,21 @@ export default function TizeApp() {
 
         // Server finished state (supports both 5-in-a-row and server-validated 45s timeout)
         const hasValidWinnerId = Boolean(
-          updated.winner_id &&
-            (updated.winner_id === updated.host_id ||
-              updated.winner_id === updated.guest_id)
+          safeRoom.winner_id &&
+            (safeRoom.winner_id === safeRoom.host_id ||
+              (safeRoom.guest_id && safeRoom.winner_id === safeRoom.guest_id))
         );
         const isFullBoardDraw =
-          updated.winner_id === null && updated.moves.length >= TOTAL_CELLS;
+          safeRoom.winner_id === null && safeRoom.moves.length >= TOTAL_CELLS;
 
         if (
-          updated.status === 'finished' &&
+          safeRoom.status === 'finished' &&
           !outcomeRef.current &&
-          ((hasValidWinnerId && updated.moves.length >= 1) || isFullBoardDraw)
+          ((hasValidWinnerId && safeRoom.moves.length >= 1) || isFullBoardDraw)
         ) {
           const remoteWinner: Player | 'draw' = isFullBoardDraw
             ? 'draw'
-            : updated.winner_id === updated.host_id
+            : safeRoom.winner_id === safeRoom.host_id
             ? 1
             : 2;
           const finishReason: 'five_in_a_row' | 'timeout' | 'draw' = isFullBoardDraw
@@ -1155,10 +1245,10 @@ export default function TizeApp() {
             movesWin?.line ?? [],
             'bet_online',
             'hard',
-            updated.stake,
+            safeRoom.stake,
             myColor,
-            updated.moves.length,
-            updated,
+            safeRoom.moves.length,
+            safeRoom,
             false,
             finishReason
           );

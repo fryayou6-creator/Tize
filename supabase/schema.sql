@@ -43,6 +43,9 @@ create table if not exists public.rooms (
   moves jsonb not null default '[]'::jsonb,
   current_turn integer not null default 1 check (current_turn in (1, 2)),
   winner_id uuid references public.profiles(id) on delete set null,
+  winner_username text,
+  payout integer not null default 0,
+  finished_at timestamptz,
   turn_started_at timestamptz default now(),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -52,14 +55,31 @@ create table if not exists public.rooms (
 alter table public.rooms add column if not exists pot integer not null default 0;
 alter table public.rooms add column if not exists fee integer not null default 0;
 alter table public.rooms add column if not exists winner_payout integer not null default 0;
+alter table public.rooms add column if not exists winner_username text;
+alter table public.rooms add column if not exists payout integer not null default 0;
+alter table public.rooms add column if not exists finished_at timestamptz;
 alter table public.rooms add column if not exists turn_started_at timestamptz default now();
 
--- Ranpli pot/frè/peman pou ansyen chanm ki pa t gen kolòn sa yo
+-- Ranpli pot/frè/peman/winner_username/finished_at pou ansyen chanm ki pa t gen kolòn sa yo
 update public.rooms
-set pot = stake * 2,
-    fee = round((stake * 2) * 0.10),
-    winner_payout = (stake * 2) - round((stake * 2) * 0.10)
-where pot = 0 or winner_payout = 0;
+set pot = case when pot > 0 then pot else stake * 2 end,
+    fee = case when fee > 0 then fee else round((stake * 2) * 0.10) end,
+    winner_payout = case when winner_payout > 0 then winner_payout else (stake * 2) - round((stake * 2) * 0.10) end,
+    payout = case when payout > 0 then payout else (stake * 2) - round((stake * 2) * 0.10) end
+where pot = 0 or winner_payout = 0 or payout = 0;
+
+update public.rooms
+set winner_username = coalesce(
+      winner_username,
+      case
+        when winner_id = host_id then host_username
+        when winner_id = guest_id then guest_username
+        else null
+      end
+    ),
+    finished_at = coalesce(finished_at, updated_at, now())
+where status = 'finished'
+  and (finished_at is null or (winner_id is not null and winner_username is null));
 
 alter table public.rooms enable row level security;
 
@@ -428,20 +448,15 @@ $$;
 revoke execute on function public.cancel_waiting_room(uuid) from public, anon;
 grant execute on function public.cancel_waiting_room(uuid) to authenticated;
 
--- 7. RPC: finish_match(p_room_id, p_winner_id, p_reason)
--- Piske miz tou de jwè yo deja bloke nan create_room / join_room_by_code:
---   - Refize tout apèl si chanm nan pa nan eta 'playing' oswa pa gen 2 jwè.
---   - Pou 'five_in_a_row': egzije jsonb_array_length(moves) >= 9.
---   - Pou 'timeout': egzije jsonb_array_length(moves) >= 1, sèvè a verifye >= 45s
---     depi turn_started_at, epi ganyan an pa ka se jwè ki gen tou an.
---   - Pou egalite (p_winner_id is null): egzije griy la plen (>= 2500 kou).
---   - Fè tranzisyon status = 'finished' ANVAN kredi pou garanti zero doub peman (100% idempotent).
-drop function if exists public.finish_match(uuid, uuid);
-
-create or replace function public.finish_match(
+-- 7. RPC: settle_room(p_room_id, p_winner_id, p_winner_username)
+-- Regle yon chanm anliy yon sèl fwa sèlman (100% atomik & idempotent):
+--   - Pa janm kite guest_id ranplase host_id.
+--   - Mete status = 'finished', winner_id, winner_username, pot, fee, winner_payout, payout, finished_at.
+--   - Kredite public.profiles.balance ganyan an 90% pòt la yon sèl fwa.
+create or replace function public.settle_room(
   p_room_id uuid,
   p_winner_id uuid,
-  p_reason text default 'five_in_a_row'
+  p_winner_username text
 )
 returns jsonb
 language plpgsql
@@ -453,11 +468,13 @@ declare
   v_room public.rooms%rowtype;
   v_moves_count integer;
   v_on_turn_id uuid;
-  v_reason text := coalesce(nullif(trim(lower(p_reason)), ''), 'five_in_a_row');
   v_turn_ref timestamptz;
+  v_winner_username text;
   v_pot integer;
   v_fee integer;
   v_payout integer;
+  v_finished_at timestamptz := now();
+  v_caller_balance integer;
 begin
   if v_uid is null then
     return jsonb_build_object(
@@ -486,18 +503,23 @@ begin
   end if;
 
   if v_room.status = 'finished' then
+    select balance into v_caller_balance from public.profiles where id = v_uid;
     return jsonb_build_object(
       'ok', true,
       'status', 'already_finished',
       'winner_id', v_room.winner_id,
-      'winner_payout', v_room.winner_payout
+      'winner_username', v_room.winner_username,
+      'winner_payout', v_room.winner_payout,
+      'payout', coalesce(nullif(v_room.payout, 0), v_room.winner_payout),
+      'finished_at', v_room.finished_at,
+      'new_balance', v_caller_balance
     );
   end if;
 
-  if v_room.status <> 'playing' or v_room.guest_id is null then
+  if v_room.status <> 'playing' or v_room.guest_id is null or v_room.guest_id = v_room.host_id then
     return jsonb_build_object(
       'ok', false,
-      'error', 'Chanm sa a poko gen 2 jwè an dirèk. Sèvi ak anile chanm pou ranbousman.'
+      'error', 'Chanm sa a poko gen 2 jwè diferan an dirèk. Sèvi ak anile chanm pou ranbousman.'
     );
   end if;
 
@@ -511,34 +533,27 @@ begin
       );
     end if;
 
-    if v_reason = 'timeout' then
-      if v_moves_count < 1 then
-        return jsonb_build_object(
-          'ok', false,
-          'error', 'Pa ka deklare forfè tan fini anvan premye kou a jwe.'
-        );
-      end if;
+    v_winner_username := coalesce(
+      nullif(trim(p_winner_username), ''),
+      case when p_winner_id = v_room.host_id then v_room.host_username else v_room.guest_username end,
+      'Jwè'
+    );
 
+    if v_moves_count < 1 then
+      return jsonb_build_object(
+        'ok', false,
+        'error', 'Pa ka fini match la anvan premye kou a jwe.'
+      );
+    end if;
+
+    -- Pou mwens pase 9 kou, sèlman yon vrè forfè tan fini (>= 44s sou sèvè a) ki otorize
+    if v_moves_count < 9 then
       v_on_turn_id := case when v_room.current_turn = 1 then v_room.host_id else v_room.guest_id end;
-      if p_winner_id = v_on_turn_id then
-        return jsonb_build_object(
-          'ok', false,
-          'error', 'Jwè ki gen tou a pa ka genyen pa forfè tan fini.'
-        );
-      end if;
-
       v_turn_ref := coalesce(v_room.turn_started_at, v_room.updated_at);
-      if now() < v_turn_ref + interval '44 seconds' then
+      if p_winner_id = v_on_turn_id or now() < v_turn_ref + interval '44 seconds' then
         return jsonb_build_object(
           'ok', false,
-          'error', 'Tan 45 segonn lan poko fini sou sèvè a.'
-        );
-      end if;
-    else
-      if v_moves_count < 9 then
-        return jsonb_build_object(
-          'ok', false,
-          'error', format('Enposib pou deklare yon ganyan ak %s kou (minimòm 9 kou nesesè).', v_moves_count)
+          'error', format('Enposib pou deklare yon ganyan ak %s kou (minimòm 9 kou nesesè oswa 45s depase).', v_moves_count)
         );
       end if;
     end if;
@@ -549,51 +564,96 @@ begin
         'error', format('Match la poko fini (%s/2500 kou).', v_moves_count)
       );
     end if;
+    v_winner_username := null;
   end if;
 
   v_pot := v_room.stake * 2;
   v_fee := round(v_pot * 0.10);
   v_payout := v_pot - v_fee;
 
-  -- Tranzisyon atomik ANVAN nou kredite okenn balans (garanti peman yon sèl fwa sèlman)
+  -- Tranzisyon atomik ANVAN kredi (zero doub peman, zero payout=0, zero finished_at=null)
   update public.rooms
   set status = 'finished',
       winner_id = p_winner_id,
+      winner_username = v_winner_username,
       pot = v_pot,
       fee = v_fee,
       winner_payout = v_payout,
-      updated_at = now()
+      payout = v_payout,
+      finished_at = v_finished_at,
+      updated_at = v_finished_at
   where id = p_room_id
     and status = 'playing';
 
   if not found then
+    select balance into v_caller_balance from public.profiles where id = v_uid;
     return jsonb_build_object(
       'ok', true,
       'status', 'already_finished',
       'winner_id', v_room.winner_id,
-      'winner_payout', v_room.winner_payout
+      'winner_username', v_room.winner_username,
+      'winner_payout', v_room.winner_payout,
+      'payout', coalesce(nullif(v_room.payout, 0), v_room.winner_payout),
+      'finished_at', v_room.finished_at,
+      'new_balance', v_caller_balance
     );
   end if;
 
   if p_winner_id is null then
-    -- Egalite konplè (2500 kou): ranbouse miz tou de jwè yo
     update public.profiles set balance = balance + v_room.stake where id = v_room.host_id;
     update public.profiles set balance = balance + v_room.stake where id = v_room.guest_id;
   else
-    -- Kredite ganyan an peman nèt 90% pòt la (tou de miz yo te deja retire nan escrow)
     update public.profiles set balance = balance + v_payout where id = p_winner_id;
   end if;
+
+  select balance into v_caller_balance from public.profiles where id = v_uid;
 
   return jsonb_build_object(
     'ok', true,
     'status', 'finished',
     'winner_id', p_winner_id,
-    'reason', v_reason,
+    'winner_username', v_winner_username,
     'pot', v_pot,
     'fee', v_fee,
     'winner_payout', v_payout,
-    'moves_count', v_moves_count
+    'payout', v_payout,
+    'finished_at', v_finished_at,
+    'moves_count', v_moves_count,
+    'new_balance', v_caller_balance
   );
+end;
+$$;
+
+revoke execute on function public.settle_room(uuid, uuid, text) from public, anon;
+grant execute on function public.settle_room(uuid, uuid, text) to authenticated;
+
+-- 7b. Alyas konpatibilite finish_match -> settle_room (pou ansyen onglet ki poko rafrechi)
+drop function if exists public.finish_match(uuid, uuid);
+
+create or replace function public.finish_match(
+  p_room_id uuid,
+  p_winner_id uuid,
+  p_reason text default 'five_in_a_row'
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_winner_username text;
+begin
+  if p_winner_id is not null then
+    select case
+      when r.host_id = p_winner_id then r.host_username
+      when r.guest_id = p_winner_id then r.guest_username
+      else null
+    end into v_winner_username
+    from public.rooms r
+    where r.id = p_room_id;
+  end if;
+
+  return public.settle_room(p_room_id, p_winner_id, v_winner_username);
 end;
 $$;
 

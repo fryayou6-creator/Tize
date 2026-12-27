@@ -245,9 +245,12 @@ function formatRoomRpcError(
   if (
     lower.includes("could not find the 'fee' column") ||
     lower.includes("could not find the 'winner_payout' column") ||
+    lower.includes("could not find the 'winner_username' column") ||
+    lower.includes("could not find the 'payout' column") ||
+    lower.includes("could not find the 'finished_at' column") ||
     lower.includes("could not find the 'pot' column")
   ) {
-    return `Estrikti tab "rooms" nan Supabase bezwen mete ajou. Tanpri kouri migrasyon supabase/schema.sql la nan Supabase SQL Editor.`;
+    return `Estrikti tab "rooms" nan Supabase bezwen mete ajou. Tanpri kouri migrasyon supabase/schema.sql la nan Supabase SQL Editor. (${raw})`;
   }
 
   if (error?.code === 'PGRST301' || lower.includes('jwt') || lower.includes('not authenticated')) {
@@ -292,26 +295,74 @@ function normalizeRoomRow(row: Record<string, unknown>): SupabaseRoom {
   const breakdown = computeBetBreakdown(stake, true);
   const rawPot = extractRpcNumber(row.pot);
   const rawFee = extractRpcNumber(row.fee);
-  const rawPayout = extractRpcNumber(row.winner_payout);
+  const rawWinnerPayout = extractRpcNumber(row.winner_payout);
+  const rawPayout = extractRpcNumber(row.payout);
+  const resolvedPayout =
+    rawWinnerPayout !== null && rawWinnerPayout > 0
+      ? rawWinnerPayout
+      : rawPayout !== null && rawPayout > 0
+      ? rawPayout
+      : breakdown.winnerPayout;
+
+  // Never allow guest_id / player_o to overwrite host_id / player_x
+  const hostId = String(row.host_id || row.player_x || '').trim();
+  const candidateGuestId = row.guest_id
+    ? String(row.guest_id).trim()
+    : row.player_o
+    ? String(row.player_o).trim()
+    : '';
+  const guestId =
+    candidateGuestId.length > 0 && candidateGuestId !== hostId
+      ? candidateGuestId
+      : null;
+
+  const hostUsername = String(row.host_username || 'Nwa').trim() || 'Nwa';
+  const guestUsername =
+    guestId && row.guest_username
+      ? String(row.guest_username).trim() || 'Wouj'
+      : guestId
+      ? 'Wouj'
+      : null;
+
+  const winnerId =
+    row.winner_id && String(row.winner_id).trim().length > 0
+      ? String(row.winner_id).trim()
+      : null;
+  const rawWinnerUsername =
+    row.winner_username && String(row.winner_username).trim().length > 0
+      ? String(row.winner_username).trim()
+      : null;
+  const winnerUsername =
+    rawWinnerUsername ??
+    (winnerId && winnerId === hostId
+      ? hostUsername
+      : winnerId && guestId && winnerId === guestId
+      ? guestUsername
+      : null);
+
+  const rawFinishedAt =
+    row.finished_at && String(row.finished_at).trim().length > 0
+      ? String(row.finished_at).trim()
+      : null;
 
   return {
     id: String(row.id),
     code: normalizeRoomCode(String(row.code || '')),
-    host_id: String(row.host_id),
-    guest_id: row.guest_id ? String(row.guest_id) : null,
-    host_username: String(row.host_username || 'Nwa'),
-    guest_username: row.guest_username ? String(row.guest_username) : null,
+    host_id: hostId,
+    guest_id: guestId,
+    host_username: hostUsername,
+    guest_username: guestUsername,
     stake: breakdown.stake,
     pot: rawPot !== null && rawPot > 0 ? rawPot : breakdown.pot,
     fee: rawFee !== null && rawFee > 0 ? rawFee : breakdown.fee,
-    winner_payout: rawPayout !== null && rawPayout > 0 ? rawPayout : breakdown.winnerPayout,
+    winner_payout: resolvedPayout,
+    payout: resolvedPayout,
     status,
     moves,
     current_turn: Number(row.current_turn) === 2 ? 2 : 1,
-    winner_id:
-      row.winner_id && String(row.winner_id).trim().length > 0
-        ? String(row.winner_id).trim()
-        : null,
+    winner_id: winnerId,
+    winner_username: winnerUsername,
+    finished_at: rawFinishedAt,
     turn_started_at: row.turn_started_at ? String(row.turn_started_at) : null,
     created_at: row.created_at ? String(row.created_at) : undefined,
     updated_at: row.updated_at ? String(row.updated_at) : undefined,
@@ -566,44 +617,57 @@ export async function appendSupabaseMove(
   return { ok: true };
 }
 
-export async function finishSupabaseMatch(
+export async function settleSupabaseRoom(
   roomId: string,
   winnerId: string | null,
+  winnerUsername: string | null,
   movesCount: number,
   reason: 'five_in_a_row' | 'timeout' | 'draw' = 'five_in_a_row'
 ): Promise<{
   ok: boolean;
   alreadyFinished?: boolean;
   winnerId?: string | null;
+  winnerUsername?: string | null;
   winnerPayout?: number | null;
+  payout?: number | null;
+  finishedAt?: string | null;
+  newBalance?: number | null;
   error?: string;
 }> {
   if (!supabase) return { ok: false, error: SUPABASE_MISSING_CONFIG_MSG };
 
+  const cleanWinnerId = winnerId && winnerId.trim().length > 0 ? winnerId.trim() : null;
+  const cleanWinnerUsername =
+    winnerUsername && winnerUsername.trim().length > 0 ? winnerUsername.trim() : null;
+
   if (reason === 'timeout') {
-    if (!winnerId || movesCount < 1) {
-      console.warn('[Tizè finish_match] Bloke forfè prematire (0 kou oswa san ganyan):', {
+    if (!cleanWinnerId || !cleanWinnerUsername || movesCount < 1) {
+      console.warn('[Tizè settle_room] Bloke forfè prematire (0 kou oswa san ganyan):', {
         roomId,
-        winnerId,
+        winnerId: cleanWinnerId,
+        winnerUsername: cleanWinnerUsername,
         movesCount,
       });
       return {
         ok: false,
-        error: 'Pa ka deklare forfè tan fini anvan premye kou a jwe.',
+        error: 'Pa ka deklare forfè tan fini anvan premye kou a jwe oswa san ganyan.',
       };
     }
-  } else if (winnerId !== null && movesCount < 9) {
-    console.warn('[Tizè finish_match] Bloke apèl prematire (< 9 kou):', {
-      roomId,
-      winnerId,
-      movesCount,
-    });
-    return {
-      ok: false,
-      error: `Enposib pou fini match la ak ${movesCount} kou (minimòm 9 kou nesesè).`,
-    };
-  } else if (winnerId === null && movesCount < 2500) {
-    console.warn('[Tizè finish_match] Bloke egalite prematire (< 2500 kou):', {
+  } else if (reason === 'five_in_a_row') {
+    if (!cleanWinnerId || !cleanWinnerUsername || movesCount < 9) {
+      console.warn('[Tizè settle_room] Bloke apèl prematire (< 9 kou oswa san ganyan):', {
+        roomId,
+        winnerId: cleanWinnerId,
+        winnerUsername: cleanWinnerUsername,
+        movesCount,
+      });
+      return {
+        ok: false,
+        error: `Enposib pou fini match la ak ${movesCount} kou (minimòm 9 kou nesesè).`,
+      };
+    }
+  } else if (reason === 'draw' && movesCount < 2500) {
+    console.warn('[Tizè settle_room] Bloke egalite prematire (< 2500 kou):', {
       roomId,
       movesCount,
     });
@@ -613,44 +677,19 @@ export async function finishSupabaseMatch(
     };
   }
 
-  let { data, error } = await supabase.rpc('finish_match', {
+  const { data, error } = await supabase.rpc('settle_room', {
     p_room_id: roomId,
-    p_winner_id: winnerId,
-    p_reason: reason,
+    p_winner_id: cleanWinnerId,
+    p_winner_username: cleanWinnerUsername,
   });
 
-  // Compatibility fallback if the deployed DB still has the 2-arg finish_match(p_room_id, p_winner_id)
   if (error) {
-    const msgLower = (error.message || '').toLowerCase();
-    const isMissingReasonParam =
-      msgLower.includes('p_reason') ||
-      (msgLower.includes('could not find the function') &&
-        msgLower.includes('finish_match'));
-
-    if (isMissingReasonParam && reason !== 'timeout') {
-      const retry = await supabase.rpc('finish_match', {
-        p_room_id: roomId,
-        p_winner_id: winnerId,
-      });
-      data = retry.data;
-      error = retry.error;
-    } else if (isMissingReasonParam && reason === 'timeout') {
-      console.error('[Tizè finish_match] RPC p_reason manke nan DB:', error);
-      return {
-        ok: false,
-        error:
-          'Fonksyon Supabase finish_match la poko mete ajou pou forfè 45s (manke paramèt p_reason). Kouri nouvo SQL la nan Supabase SQL Editor.',
-      };
-    }
-  }
-
-  if (error) {
-    console.error('[Tizè finish_match] Erè RPC:', error);
+    console.error('[Tizè settle_room] Erè RPC:', error);
     return {
       ok: false,
       error: formatRoomRpcError(
         error,
-        'finish_match',
+        'settle_room',
         error.message || 'Nou pa rive finalize rezilta pari a sou sèvè a.'
       ),
     };
@@ -663,9 +702,12 @@ export async function finishSupabaseMatch(
         typeof rec.error === 'string' && rec.error.trim().length > 0
           ? rec.error.trim()
           : 'Nou pa rive finalize rezilta pari a sou sèvè a.';
-      console.error('[Tizè finish_match] Refize pa sèvè a:', rec);
+      console.error('[Tizè settle_room] Refize pa sèvè a:', rec);
       return { ok: false, error: msg };
     }
+
+    const payoutVal =
+      extractRpcNumber(rec.payout) ?? extractRpcNumber(rec.winner_payout);
 
     return {
       ok: true,
@@ -675,8 +717,20 @@ export async function finishSupabaseMatch(
           ? rec.winner_id
           : rec.winner_id === null
           ? null
-          : undefined,
-      winnerPayout: extractRpcNumber(rec.winner_payout),
+          : cleanWinnerId,
+      winnerUsername:
+        typeof rec.winner_username === 'string'
+          ? rec.winner_username
+          : rec.winner_username === null
+          ? null
+          : cleanWinnerUsername,
+      winnerPayout: payoutVal,
+      payout: payoutVal,
+      finishedAt:
+        typeof rec.finished_at === 'string' && rec.finished_at.trim().length > 0
+          ? rec.finished_at.trim()
+          : null,
+      newBalance: extractRpcNumber(rec.new_balance ?? rec.balance),
     };
   }
 
