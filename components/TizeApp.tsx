@@ -43,6 +43,7 @@ import {
   createSupabaseRoom,
   fetchMySupabaseTransactions,
   fetchProfileById,
+  fetchProfilesByIds,
   fetchSupabaseRoomByCode,
   settleSupabaseRoom,
   joinSupabaseRoom,
@@ -66,6 +67,7 @@ import {
   MoveRecord,
   OnlineRoomMove,
   Player,
+  PlayerBadgeInfo,
   ScreenView,
   SupabaseRoom,
   SupabaseTransaction,
@@ -81,6 +83,7 @@ import Header from './Header';
 import HistoryModal from './HistoryModal';
 import MainMenu from './MainMenu';
 import OnlineRoomModal from './OnlineRoomModal';
+import PlayerAvatar from './PlayerAvatar';
 import ResultModal from './ResultModal';
 import RulesModal from './RulesModal';
 import WalletModal from './WalletModal';
@@ -158,6 +161,7 @@ export default function TizeApp() {
 
   // Real-time Supabase Online room state
   const [activeRoom, setActiveRoom] = useState<SupabaseRoom | null>(null);
+  const [roomProfiles, setRoomProfiles] = useState<Record<string, PlayerBadgeInfo>>({});
 
   const botTimerRef = useRef<number | null>(null);
   const botWorkerRef = useRef<Worker | null>(null);
@@ -184,6 +188,55 @@ export default function TizeApp() {
     prefsRef.current = prefs;
     activeRoomRef.current = activeRoom;
   }, [board, outcome, moves, localBalance, profile, prefs, activeRoom]);
+
+  // Load both players' usernames & avatar_url from public.profiles whenever an online room has participants
+  const roomHostId = activeRoom?.host_id ?? '';
+  const roomGuestId = activeRoom?.guest_id ?? '';
+
+  useEffect(() => {
+    const ids = [roomHostId, roomGuestId].filter(Boolean);
+    if (ids.length === 0) return;
+
+    let cancelled = false;
+    void fetchProfilesByIds(ids).then((loaded) => {
+      if (cancelled || Object.keys(loaded).length === 0) return;
+      setRoomProfiles((prev) => ({ ...prev, ...loaded }));
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [roomHostId, roomGuestId]);
+
+  const hostProfileBadge: PlayerBadgeInfo | null = activeRoom
+    ? activeRoom.host_id === profile?.id
+      ? {
+          id: profile.id,
+          username: profile.username,
+          avatar_url: profile.avatar_url,
+        }
+      : roomProfiles[activeRoom.host_id] || {
+          id: activeRoom.host_id,
+          username: activeRoom.host_username || 'Nwa',
+          avatar_url: null,
+        }
+    : null;
+
+  const guestProfileBadge: PlayerBadgeInfo | null = activeRoom
+    ? activeRoom.guest_id && activeRoom.guest_id === profile?.id
+      ? {
+          id: profile.id,
+          username: profile.username,
+          avatar_url: profile.avatar_url,
+        }
+      : activeRoom.guest_id
+      ? roomProfiles[activeRoom.guest_id] || {
+          id: activeRoom.guest_id,
+          username: activeRoom.guest_username || 'Wouj',
+          avatar_url: null,
+        }
+      : null
+    : null;
 
   const showErrorToast = useCallback((msg: string) => {
     setToastError(msg);
@@ -1803,17 +1856,72 @@ export default function TizeApp() {
               </div>
             </div>
           </div>
-{mode === 'bet_online' && !outcome && activeRoom?.status === 'playing' && moves.length > 0 && (
-  <div className="flex justify-center py-1">
-    <span
-      className={
-        isDanger
-          ? 'px-2.5 py-0.5 rounded bg-red-600/20 text-red-400 font-bold text-sm'
-          : 'px-2.5 py-0.5 rounded bg-white/10 text-white font-semibold text-sm'
-      }
-    >
-      {secondsLeft}s
-    </span>
+{mode === 'bet_online' && activeRoom && (
+  <div className="border-b border-white/[0.06] bg-[#0b0b0d]/95 px-3 sm:px-6 py-1.5">
+    <div className="mx-auto flex max-w-6xl items-center justify-between gap-2">
+      {/* Host / X / Nwa */}
+      <div
+        className={`flex items-center gap-2 min-w-0 rounded-lg px-2 py-1 border transition ${
+          !outcome && currentPlayer === 1
+            ? 'border-white/40 bg-white/[0.06]'
+            : 'border-transparent'
+        }`}
+      >
+        <PlayerAvatar
+          username={hostProfileBadge?.username || activeRoom.host_username}
+          avatarUrl={hostProfileBadge?.avatar_url}
+          size="sm"
+          ringClassName="border-white/50"
+        />
+        <div className="min-w-0 leading-tight">
+          <p className="text-xs font-bold text-white truncate max-w-[96px] sm:max-w-[160px]">
+            {hostProfileBadge?.username || activeRoom.host_username}
+            {playerColor === 1 ? ' (Ou)' : ''}
+          </p>
+          <p className="text-[10px] font-semibold text-[#a1a1aa]">X · Nwa</p>
+        </div>
+      </div>
+
+      {/* Center 45s timer or VS */}
+      <div className="shrink-0">
+        {!outcome && activeRoom.status === 'playing' && moves.length > 0 ? (
+          <span
+            className={
+              isDanger
+                ? 'inline-flex items-center px-2.5 py-0.5 rounded-md bg-red-600/20 border border-red-500/40 text-red-400 font-mono font-bold text-xs sm:text-sm'
+                : 'inline-flex items-center px-2.5 py-0.5 rounded-md bg-white/10 border border-white/10 text-white font-mono font-semibold text-xs sm:text-sm'
+            }
+          >
+            {secondsLeft}s
+          </span>
+        ) : (
+          <span className="text-xs font-extrabold text-[#e50914] px-1">VS</span>
+        )}
+      </div>
+
+      {/* Guest / O / Wouj */}
+      <div
+        className={`flex items-center gap-2 min-w-0 flex-row-reverse rounded-lg px-2 py-1 border transition ${
+          !outcome && currentPlayer === 2
+            ? 'border-[#e50914]/60 bg-[#e50914]/10'
+            : 'border-transparent'
+        }`}
+      >
+        <PlayerAvatar
+          username={guestProfileBadge?.username || activeRoom.guest_username || '?'}
+          avatarUrl={guestProfileBadge?.avatar_url}
+          size="sm"
+          ringClassName={activeRoom.guest_id ? 'border-[#e50914]/80' : 'border-white/15'}
+        />
+        <div className="min-w-0 text-right leading-tight">
+          <p className="text-xs font-bold text-white truncate max-w-[96px] sm:max-w-[160px]">
+            {guestProfileBadge?.username || activeRoom.guest_username || 'Ap tann...'}
+            {playerColor === 2 ? ' (Ou)' : ''}
+          </p>
+          <p className="text-[10px] font-semibold text-[#a1a1aa]">O · Wouj</p>
+        </div>
+      </div>
+    </div>
   </div>
 )}
 
@@ -1870,12 +1978,24 @@ export default function TizeApp() {
             setProfile(p);
             void refreshProfileAndTransactions(p.id, p.email);
           }}
+          onProfileUpdated={(updated) => {
+            setProfile(updated);
+            setRoomProfiles((prev) => ({
+              ...prev,
+              [updated.id]: {
+                id: updated.id,
+                username: updated.username,
+                avatar_url: updated.avatar_url,
+              },
+            }));
+          }}
           onSignOut={() => {
             clearBotTimer();
             void signOutAccount();
             setProfile(null);
             setRemoteTransactions([]);
             setActiveRoom(null);
+            setRoomProfiles({});
             setWalletModalTab(null);
             setShowBetBotModal(false);
             setShowOnlineModal(false);
@@ -1930,6 +2050,8 @@ export default function TizeApp() {
           profile={profile}
           balance={displayBalance}
           activeRoom={activeRoom && activeRoom.status === 'waiting' ? activeRoom : null}
+          hostProfile={hostProfileBadge}
+          guestProfile={guestProfileBadge}
           busy={onlineBusy}
           onClose={() => setShowOnlineModal(false)}
           onOpenAuth={() => setShowAuth(true)}
@@ -1949,6 +2071,8 @@ export default function TizeApp() {
             outcome={outcome}
             mode={mode}
             movesCount={moves.length}
+            hostProfile={mode === 'bet_online' ? hostProfileBadge : null}
+            guestProfile={mode === 'bet_online' ? guestProfileBadge : null}
             onPlayAgain={handlePlayAgainFromResult}
             onInspectBoard={() => setShowResultModal(false)}
             onMainMenu={executeGoMenu}

@@ -104,6 +104,13 @@ export interface UserProfile {
   balance: number;
   is_admin: boolean;
   email?: string;
+  avatar_url?: string | null;
+}
+
+export interface PlayerBadgeInfo {
+  id?: string;
+  username: string;
+  avatar_url?: string | null;
 }
 
 export interface SupabaseRoom {

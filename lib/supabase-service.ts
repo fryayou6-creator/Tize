@@ -7,6 +7,7 @@ import {
   MIN_BET,
   OnlineRoomMove,
   Player,
+  PlayerBadgeInfo,
   SupabaseRoom,
   SupabaseTransaction,
   UserProfile,
@@ -128,11 +129,33 @@ export async function fetchProfileById(
 
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, username, balance, is_admin')
+    .select('id, username, balance, is_admin, avatar_url')
     .eq('id', userId)
     .maybeSingle();
 
-  if (error || !data) return null;
+  if (error) {
+    const lower = (error.message || '').toLowerCase();
+    // Safe fallback if avatar_url column hasn't been migrated yet
+    if (lower.includes('avatar_url')) {
+      const retry = await supabase
+        .from('profiles')
+        .select('id, username, balance, is_admin')
+        .eq('id', userId)
+        .maybeSingle();
+      if (retry.error || !retry.data) return null;
+      return {
+        id: String(retry.data.id),
+        username: String(retry.data.username || 'Jwè Tizè'),
+        balance: Number(retry.data.balance ?? 0),
+        is_admin: Boolean(retry.data.is_admin),
+        email,
+        avatar_url: null,
+      };
+    }
+    return null;
+  }
+
+  if (!data) return null;
 
   return {
     id: String(data.id),
@@ -140,7 +163,199 @@ export async function fetchProfileById(
     balance: Number(data.balance ?? 0),
     is_admin: Boolean(data.is_admin),
     email,
+    avatar_url: data.avatar_url ? String(data.avatar_url) : null,
   };
+}
+
+export async function fetchProfilesByIds(
+  userIds: string[]
+): Promise<Record<string, PlayerBadgeInfo>> {
+  const result: Record<string, PlayerBadgeInfo> = {};
+  if (!supabase) return result;
+
+  const uniqueIds = Array.from(
+    new Set(userIds.map((id) => (id || '').trim()).filter(Boolean))
+  );
+  if (uniqueIds.length === 0) return result;
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('id, username, avatar_url')
+    .in('id', uniqueIds);
+
+  if (error) {
+    const lower = (error.message || '').toLowerCase();
+    if (lower.includes('avatar_url')) {
+      console.warn('[Tizè fetchProfilesByIds] Kolòn avatar_url poko egziste nan profiles.');
+      const retry = await supabase
+        .from('profiles')
+        .select('id, username')
+        .in('id', uniqueIds);
+      if (!retry.error && Array.isArray(retry.data)) {
+        for (const row of retry.data) {
+          const id = String(row.id);
+          result[id] = {
+            id,
+            username: String(row.username || 'Jwè Tizè'),
+            avatar_url: null,
+          };
+        }
+      }
+      return result;
+    }
+    console.error('[Tizè fetchProfilesByIds] Erè:', error);
+    return result;
+  }
+
+  if (Array.isArray(data)) {
+    for (const row of data) {
+      const id = String(row.id);
+      result[id] = {
+        id,
+        username: String(row.username || 'Jwè Tizè'),
+        avatar_url: row.avatar_url ? String(row.avatar_url) : null,
+      };
+    }
+  }
+
+  return result;
+}
+
+export async function updateProfileDetails(
+  userId: string,
+  updates: { username?: string; avatar_url?: string | null },
+  email?: string
+): Promise<{ profile: UserProfile | null; error?: string }> {
+  if (!supabase) return { profile: null, error: SUPABASE_MISSING_CONFIG_MSG };
+
+  const payload: Record<string, unknown> = {};
+  if (updates.username !== undefined) {
+    const cleanName = updates.username.trim();
+    if (cleanName.length < 2) {
+      return {
+        profile: null,
+        error: 'Non itilizatè (username) la pa ka vid (minimòm 2 karaktè).',
+      };
+    }
+    if (cleanName.length > 28) {
+      return {
+        profile: null,
+        error: 'Non itilizatè (username) la pa ka depase 28 karaktè.',
+      };
+    }
+    payload.username = cleanName;
+  }
+  if (updates.avatar_url !== undefined) {
+    payload.avatar_url = updates.avatar_url;
+  }
+
+  if (Object.keys(payload).length === 0) {
+    return { profile: null, error: 'Pa gen okenn chanjman pou sove.' };
+  }
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .update(payload)
+    .eq('id', userId)
+    .select('id, username, balance, is_admin, avatar_url')
+    .single();
+
+  if (error || !data) {
+    console.error('[Tizè updateProfileDetails] Erè Supabase:', error);
+    return {
+      profile: null,
+      error:
+        error?.message ||
+        'Nou pa rive mete pwofil la ajou sou Supabase. Verifye RLS tab profiles la.',
+    };
+  }
+
+  return {
+    profile: {
+      id: String(data.id),
+      username: String(data.username || 'Jwè Tizè'),
+      balance: Number(data.balance ?? 0),
+      is_admin: Boolean(data.is_admin),
+      email,
+      avatar_url: data.avatar_url ? String(data.avatar_url) : null,
+    },
+  };
+}
+
+const ALLOWED_AVATAR_TYPES: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+};
+
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024; // 5 MB
+
+export async function uploadProfileAvatar(
+  userId: string,
+  file: File,
+  email?: string
+): Promise<{ profile: UserProfile | null; publicUrl?: string; error?: string }> {
+  if (!supabase) return { profile: null, error: SUPABASE_MISSING_CONFIG_MSG };
+
+  const ext = ALLOWED_AVATAR_TYPES[file.type];
+  if (!ext) {
+    return {
+      profile: null,
+      error: 'Fòma imaj la pa sipòte. Chwazi JPG, PNG, WEBP oswa GIF.',
+    };
+  }
+
+  if (file.size > MAX_AVATAR_BYTES) {
+    return {
+      profile: null,
+      error: 'Imaj la twò gwo. Gwosè maksimòm lan se 5 MB.',
+    };
+  }
+
+  const filePath = `${userId}/${Date.now()}.${ext}`;
+  const { error: uploadError } = await supabase.storage
+    .from('avatars')
+    .upload(filePath, file, {
+      contentType: file.type,
+      upsert: true,
+    });
+
+  if (uploadError) {
+    console.error('[Tizè uploadProfileAvatar] Erè Storage avatars:', uploadError);
+    return {
+      profile: null,
+      error:
+        uploadError.message ||
+        'Nou pa rive upload foto profil la nan Storage bucket "avatars" la.',
+    };
+  }
+
+  const { data: urlData } = supabase.storage.from('avatars').getPublicUrl(filePath);
+  const publicUrl = urlData?.publicUrl?.trim();
+  if (!publicUrl) {
+    return {
+      profile: null,
+      error: 'Nou pa rive jwenn lyen piblik (publicUrl) foto profil la.',
+    };
+  }
+
+  const updated = await updateProfileDetails(
+    userId,
+    { avatar_url: publicUrl },
+    email
+  );
+  if (updated.error || !updated.profile) {
+    return {
+      profile: null,
+      error:
+        updated.error ||
+        'Foto a upload men nou pa rive sove avatar_url la nan tab profiles la.',
+    };
+  }
+
+  return { profile: updated.profile, publicUrl };
 }
 
 export function subscribeToMyProfile(
@@ -201,7 +416,7 @@ export async function loadOrCreateProfile(
       balance: INITIAL_BALANCE,
       is_admin: false,
     })
-    .select('id, username, balance, is_admin')
+    .select('id, username, balance, is_admin, avatar_url')
     .single();
 
   if (error || !data) {
@@ -215,6 +430,7 @@ export async function loadOrCreateProfile(
     balance: Number(data.balance ?? INITIAL_BALANCE),
     is_admin: Boolean(data.is_admin),
     email,
+    avatar_url: data.avatar_url ? String(data.avatar_url) : null,
   };
 }
 

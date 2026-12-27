@@ -7,25 +7,68 @@ create extension if not exists "pgcrypto";
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   username text not null,
+  avatar_url text,
   balance integer not null default 1000 check (balance >= 0),
   is_admin boolean not null default false,
   created_at timestamptz not null default now()
 );
 
+alter table public.profiles add column if not exists avatar_url text;
+
 alter table public.profiles enable row level security;
 
+drop policy if exists "Pwofil piblik pou lekti" on public.profiles;
 create policy "Pwofil piblik pou lekti"
   on public.profiles for select
   using (true);
 
+drop policy if exists "Jwè ka kreye pwòp pwofil li" on public.profiles;
 create policy "Jwè ka kreye pwòp pwofil li"
   on public.profiles for insert
   with check (auth.uid() = id and is_admin = false);
 
+drop policy if exists "Jwè ka modifye non itilizatè li sèlman" on public.profiles;
 create policy "Jwè ka modifye non itilizatè li sèlman"
   on public.profiles for update
   using (auth.uid() = id)
   with check (auth.uid() = id and balance = (select balance from public.profiles where id = auth.uid()) and is_admin = (select is_admin from public.profiles where id = auth.uid()));
+
+-- 1b. Storage bucket pou foto profil yo (avatars)
+insert into storage.buckets (id, name, public)
+values ('avatars', 'avatars', true)
+on conflict (id) do update set public = true;
+
+drop policy if exists "Avatar piblik pou lekti" on storage.objects;
+create policy "Avatar piblik pou lekti"
+  on storage.objects for select
+  using (bucket_id = 'avatars');
+
+drop policy if exists "Jwè ka upload pwòp avatar li" on storage.objects;
+create policy "Jwè ka upload pwòp avatar li"
+  on storage.objects for insert
+  to authenticated
+  with check (
+    bucket_id = 'avatars'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+drop policy if exists "Jwè ka modifye pwòp avatar li" on storage.objects;
+create policy "Jwè ka modifye pwòp avatar li"
+  on storage.objects for update
+  to authenticated
+  using (
+    bucket_id = 'avatars'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+drop policy if exists "Jwè ka efase pwòp avatar li" on storage.objects;
+create policy "Jwè ka efase pwòp avatar li"
+  on storage.objects for delete
+  to authenticated
+  using (
+    bucket_id = 'avatars'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
 
 -- 2. Chanm Pari Enliy yo (rooms)
 create table if not exists public.rooms (

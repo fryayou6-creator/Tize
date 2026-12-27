@@ -3,12 +3,21 @@
 import React from 'react';
 import { motion } from 'motion/react';
 import { Eye, Home, RotateCcw, Trophy } from 'lucide-react';
-import { formatHTG, GameMode, getPlayerName, MatchOutcome } from '@/lib/types';
+import {
+  formatHTG,
+  GameMode,
+  getPlayerName,
+  MatchOutcome,
+  PlayerBadgeInfo,
+} from '@/lib/types';
+import PlayerAvatar from './PlayerAvatar';
 
 interface ResultModalProps {
   outcome: MatchOutcome;
   mode: GameMode;
   movesCount: number;
+  hostProfile?: PlayerBadgeInfo | null;
+  guestProfile?: PlayerBadgeInfo | null;
   onPlayAgain: () => void;
   onInspectBoard: () => void;
   onMainMenu: () => void;
@@ -18,6 +27,8 @@ export default function ResultModal({
   outcome,
   mode,
   movesCount,
+  hostProfile,
+  guestProfile,
   onPlayAgain,
   onInspectBoard,
   onMainMenu,
@@ -81,6 +92,52 @@ export default function ResultModal({
           {headline}
         </h2>
         <p className="mt-2 text-sm text-[#a1a1aa]">{subtitle}</p>
+
+        {mode === 'bet_online' && (hostProfile || guestProfile) && (
+          <div className="mt-4 flex items-center justify-between gap-2 rounded-xl bg-[#0b0b0d] border border-white/[0.08] px-3.5 py-2.5 text-left">
+            <div className="flex items-center gap-2 min-w-0">
+              <PlayerAvatar
+                username={hostProfile?.username || 'Nwa'}
+                avatarUrl={hostProfile?.avatar_url}
+                size="md"
+                ringClassName={
+                  outcome.winner === 1
+                    ? 'border-emerald-400 ring-2 ring-emerald-400/30'
+                    : 'border-white/25'
+                }
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-white truncate">
+                  {hostProfile?.username || 'Nwa'}
+                </p>
+                <p className="text-[11px] text-[#a1a1aa]">
+                  X{outcome.winner === 1 ? ' · Ganyan' : ''}
+                </p>
+              </div>
+            </div>
+            <span className="text-[11px] font-bold text-[#a1a1aa] shrink-0">VS</span>
+            <div className="flex items-center gap-2 min-w-0 flex-row-reverse text-right">
+              <PlayerAvatar
+                username={guestProfile?.username || 'Wouj'}
+                avatarUrl={guestProfile?.avatar_url}
+                size="md"
+                ringClassName={
+                  outcome.winner === 2
+                    ? 'border-emerald-400 ring-2 ring-emerald-400/30'
+                    : 'border-[#e50914]/50'
+                }
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-white truncate">
+                  {guestProfile?.username || 'Wouj'}
+                </p>
+                <p className="text-[11px] text-[#a1a1aa]">
+                  O{outcome.winner === 2 ? ' · Ganyan' : ''}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
 
         {isBetting && (
           <div className="mt-5 rounded-xl bg-[#0b0b0d] border border-white/[0.08] p-4 space-y-2 text-sm text-left">

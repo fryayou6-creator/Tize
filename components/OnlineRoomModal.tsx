@@ -5,12 +5,15 @@ import { motion } from 'motion/react';
 import { AlertCircle, Check, Copy, Loader2, LogIn, X } from 'lucide-react';
 import { computeBetBreakdown } from '@/lib/gomoku-core';
 import { isSupabaseConfigured, SUPABASE_MISSING_CONFIG_MSG } from '@/lib/supabase';
-import { formatHTG, MIN_BET, SupabaseRoom, UserProfile } from '@/lib/types';
+import { formatHTG, MIN_BET, PlayerBadgeInfo, SupabaseRoom, UserProfile } from '@/lib/types';
+import PlayerAvatar from './PlayerAvatar';
 
 interface OnlineRoomModalProps {
   profile: UserProfile | null;
   balance: number;
   activeRoom: SupabaseRoom | null;
+  hostProfile?: PlayerBadgeInfo | null;
+  guestProfile?: PlayerBadgeInfo | null;
   busy: boolean;
   onClose: () => void;
   onOpenAuth: () => void;
@@ -23,6 +26,8 @@ export default function OnlineRoomModal({
   profile,
   balance,
   activeRoom,
+  hostProfile,
+  guestProfile,
   busy,
   onClose,
   onOpenAuth,
@@ -189,6 +194,38 @@ export default function OnlineRoomModal({
               <p className="mt-3 text-xs text-[#a1a1aa]">
                 Bay zanmi ou kòd sa a. Kou li antre, pati a ap kòmanse an dirèk sou tou de telefòn yo.
               </p>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 rounded-xl bg-[#0b0b0d] border border-white/[0.08] px-4 py-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <PlayerAvatar
+                  username={hostProfile?.username || activeRoom.host_username}
+                  avatarUrl={hostProfile?.avatar_url}
+                  size="md"
+                  ringClassName="border-white/40"
+                />
+                <div className="min-w-0 text-left">
+                  <p className="text-xs font-bold text-white truncate">
+                    {hostProfile?.username || activeRoom.host_username}
+                  </p>
+                  <p className="text-[11px] text-[#a1a1aa]">X · Nwa</p>
+                </div>
+              </div>
+              <span className="text-xs font-bold text-[#e50914]">VS</span>
+              <div className="flex items-center gap-2.5 min-w-0 flex-row-reverse">
+                <PlayerAvatar
+                  username={guestProfile?.username || activeRoom.guest_username || '?'}
+                  avatarUrl={guestProfile?.avatar_url}
+                  size="md"
+                  ringClassName={activeRoom.guest_id ? 'border-[#e50914]/70' : 'border-white/10'}
+                />
+                <div className="min-w-0 text-right">
+                  <p className="text-xs font-bold text-white truncate">
+                    {guestProfile?.username || activeRoom.guest_username || 'Ap tann...'}
+                  </p>
+                  <p className="text-[11px] text-[#a1a1aa]">O · Wouj</p>
+                </div>
+              </div>
             </div>
 
             <div className="rounded-xl bg-[#0b0b0d] border border-white/[0.08] p-4 space-y-2 text-sm">

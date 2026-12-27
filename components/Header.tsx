@@ -3,6 +3,7 @@
 import React from 'react';
 import { BookOpen, History, Shield, User, Wallet } from 'lucide-react';
 import { formatHTG, UserProfile } from '@/lib/types';
+import PlayerAvatar from './PlayerAvatar';
 
 interface HeaderProps {
   balance: number;
@@ -78,10 +79,19 @@ export default function Header({
           <button
             type="button"
             onClick={onOpenAuth}
-            title={profile ? profile.username : 'Konekte'}
-            className="flex h-10 items-center gap-1.5 rounded-lg bg-[#141418] hover:bg-[#1d1d24] border border-white/10 px-2.5 sm:px-3 text-xs sm:text-sm font-medium text-white transition whitespace-nowrap shrink-0"
+            title={profile ? `${profile.username} · Pwofil` : 'Konekte'}
+            className="flex h-10 items-center gap-1.5 sm:gap-2 rounded-lg bg-[#141418] hover:bg-[#1d1d24] border border-white/10 px-2 sm:px-2.5 text-xs sm:text-sm font-medium text-white transition whitespace-nowrap shrink-0"
           >
-            <User className="h-4 w-4 text-[#a1a1aa] shrink-0" />
+            {profile ? (
+              <PlayerAvatar
+                username={profile.username}
+                avatarUrl={profile.avatar_url}
+                size="xs"
+                ringClassName="border-white/20"
+              />
+            ) : (
+              <User className="h-4 w-4 text-[#a1a1aa] shrink-0" />
+            )}
             <span className="hidden md:inline max-w-[110px] truncate">
               {profile ? profile.username : 'Konekte'}
             </span>
