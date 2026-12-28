@@ -43,7 +43,7 @@ import {
   checkPublicRoomAvailabilityById,
   createSupabaseRoom,
   fetchActivePublicChallenges,
-  fetchMyActivePublicChallenge,
+  fetchMyActiveRoom,
   fetchMySupabaseTransactions,
   fetchProfileById,
   fetchProfilesByIds,
@@ -365,16 +365,16 @@ export default function TizeApp() {
       const loaded = await loadOrCreateProfile(user.id, user.email, fallbackName);
       if (active && loaded) {
         setProfile(loaded);
-        const [txs, myActivePublic] = await Promise.all([
+        const [txs, myActiveRoom] = await Promise.all([
           fetchMySupabaseTransactions(loaded.id),
-          fetchMyActivePublicChallenge(loaded.id),
+          fetchMyActiveRoom(loaded.id),
         ]);
         if (active) {
           setRemoteTransactions(txs);
-          if (myActivePublic && !activeRoomRef.current) {
-            setActiveRoom(myActivePublic);
-            if (myActivePublic.status === 'pending_host') {
-              setPublicJoinedRoom(myActivePublic);
+          if (myActiveRoom && !activeRoomRef.current) {
+            setActiveRoom(myActiveRoom);
+            if (myActiveRoom.status === 'pending_host') {
+              setPublicJoinedRoom(myActiveRoom);
             }
           }
         }
@@ -397,16 +397,16 @@ export default function TizeApp() {
       void loadOrCreateProfile(user.id, user.email, fallbackName).then(async (loaded) => {
         if (!active || !loaded) return;
         setProfile(loaded);
-        const [txs, myActivePublic] = await Promise.all([
+        const [txs, myActiveRoom] = await Promise.all([
           fetchMySupabaseTransactions(loaded.id),
-          fetchMyActivePublicChallenge(loaded.id),
+          fetchMyActiveRoom(loaded.id),
         ]);
         if (active) {
           setRemoteTransactions(txs);
-          if (myActivePublic && !activeRoomRef.current) {
-            setActiveRoom(myActivePublic);
-            if (myActivePublic.status === 'pending_host') {
-              setPublicJoinedRoom(myActivePublic);
+          if (myActiveRoom && !activeRoomRef.current) {
+            setActiveRoom(myActiveRoom);
+            if (myActiveRoom.status === 'pending_host') {
+              setPublicJoinedRoom(myActiveRoom);
             }
           }
         }
@@ -1052,12 +1052,27 @@ export default function TizeApp() {
       }
 
       setOnlineBusy(true);
+      const existingActive = await fetchMyActiveRoom(currProfile.id);
+      if (existingActive) {
+        setOnlineBusy(false);
+        setActiveRoom(existingActive);
+        return {
+          error: 'Ou deja gen yon defi aktif. Anile li anvan ou kreye yon lòt.',
+        };
+      }
+
       // Private friends room MUST strictly remain is_public: false (no broadcast notifications)
       const res = await createSupabaseRoom(currProfile, betAmount, false);
       setOnlineBusy(false);
 
       if (res.error || !res.room) {
-        return { error: res.error || 'Nou pa rive kreye chanm nan.' };
+        const errMsg = res.error || 'Nou pa rive kreye chanm nan.';
+        if (/aktif|active|deja/i.test(errMsg)) {
+          void fetchMyActiveRoom(currProfile.id).then((found) => {
+            if (found) setActiveRoom(found);
+          });
+        }
+        return { error: errMsg };
       }
 
       if (typeof res.newBalance === 'number') {
@@ -1107,11 +1122,26 @@ export default function TizeApp() {
       }
 
       setOnlineBusy(true);
+      const existingActive = await fetchMyActiveRoom(currProfile.id);
+      if (existingActive) {
+        setOnlineBusy(false);
+        setActiveRoom(existingActive);
+        return {
+          error: 'Ou deja gen yon defi aktif. Anile li anvan ou kreye yon lòt.',
+        };
+      }
+
       const res = await createSupabaseRoom(currProfile, betAmount, true);
       setOnlineBusy(false);
 
       if (res.error || !res.room) {
-        return { error: res.error || 'Nou pa rive kreye defi piblik la.' };
+        const errMsg = res.error || 'Nou pa rive kreye defi piblik la.';
+        if (/aktif|active|deja/i.test(errMsg)) {
+          void fetchMyActiveRoom(currProfile.id).then((found) => {
+            if (found) setActiveRoom(found);
+          });
+        }
+        return { error: errMsg };
       }
 
       if (typeof res.newBalance === 'number') {
@@ -1225,6 +1255,37 @@ export default function TizeApp() {
     setPublicPopupError('');
   }, []);
 
+  const handleViewActiveRoom = useCallback(
+    (room: SupabaseRoom) => {
+      const currProfile = profileRef.current;
+      if (!currProfile) return;
+      if (room.status === 'playing') {
+        setShowOnlineModal(false);
+        setShowPublicChallengeModal(false);
+        setPublicJoinedRoom(null);
+        setPendingHostRoom(null);
+        enterOnlineMatch(room, room.host_id === currProfile.id ? 1 : 2);
+        return;
+      }
+      if (room.status === 'pending_host') {
+        setShowOnlineModal(false);
+        setShowPublicChallengeModal(false);
+        setRespondError('');
+        setPublicJoinedRoom(room);
+        return;
+      }
+      if (room.is_public === true) {
+        setShowOnlineModal(false);
+        setPublicChallengeModalView('waiting');
+        setShowPublicChallengeModal(true);
+        return;
+      }
+      setShowPublicChallengeModal(false);
+      setShowOnlineModal(true);
+    },
+    [enterOnlineMatch]
+  );
+
   const handleCancelPublicChallenge = useCallback(
     async (roomIdOverride?: string) => {
       const roomSnap = activeRoomRef.current;
@@ -1238,12 +1299,18 @@ export default function TizeApp() {
 
       if (targetId && currProfile) {
         setOnlineBusy(true);
-        const res = await respondToPublicChallenge(targetId, false);
+        const isPrivateWaiting =
+          roomSnap?.id === targetId &&
+          roomSnap.is_public !== true &&
+          roomSnap.status === 'waiting';
+        const res = isPrivateWaiting
+          ? await cancelSupabaseRoom(targetId, 'cancelled')
+          : await respondToPublicChallenge(targetId, false);
         setOnlineBusy(false);
 
         if (!res.ok) {
           showErrorToast(
-            res.error || 'Nou pa rive anile defi piblik la. Eseye ankò.'
+            res.error || 'Nou pa rive anile defi aktif la. Eseye ankò.'
           );
           return;
         }
@@ -1264,6 +1331,7 @@ export default function TizeApp() {
       setRespondError('');
       setPublicChallengeModalView('lobby');
       setShowPublicChallengeModal(false);
+      setShowOnlineModal(false);
     },
     [refreshProfileAndTransactions, showErrorToast]
   );
@@ -2303,8 +2371,15 @@ export default function TizeApp() {
             setShowBetBotModal(true);
           }}
           onOpenBetOnline={() => {
-            if (!requireAuth('Konekte oswa kreye yon kont pou jwe Pari Enliy.')) return;
+            const currProfile = requireAuth(
+              'Konekte oswa kreye yon kont pou jwe Pari Enliy.'
+            );
+            if (!currProfile) return;
             setShowOnlineModal(true);
+            void fetchMyActiveRoom(currProfile.id).then((myActive) => {
+              if (!myActive) return;
+              setActiveRoom(myActive);
+            });
           }}
           onOpenPublicChallenge={() => {
             const currProfile = requireAuth(
@@ -2314,7 +2389,7 @@ export default function TizeApp() {
             setPublicPopupError('');
             setPublicChallengeModalView('lobby');
             setShowPublicChallengeModal(true);
-            void fetchMyActivePublicChallenge(currProfile.id).then((myActive) => {
+            void fetchMyActiveRoom(currProfile.id).then((myActive) => {
               if (!myActive) return;
               setActiveRoom(myActive);
               if (myActive.status === 'pending_host') {
@@ -2630,6 +2705,19 @@ export default function TizeApp() {
               ? activeRoom
               : null
           }
+          myActiveRoom={
+            profile &&
+            activeRoom &&
+            activeRoom.host_id === profile.id &&
+            (activeRoom.status === 'waiting' ||
+              activeRoom.status === 'pending_host' ||
+              activeRoom.status === 'playing') &&
+            (activeRoom.is_public !== true ||
+              !activeRoom.expires_at ||
+              new Date(activeRoom.expires_at).getTime() > popupClockMs)
+              ? activeRoom
+              : null
+          }
           hostProfile={hostProfileBadge}
           guestProfile={guestProfileBadge}
           busy={onlineBusy}
@@ -2638,6 +2726,8 @@ export default function TizeApp() {
           onCreateRoom={handleCreateOnlineRoom}
           onJoinRoom={handleJoinOnlineRoom}
           onCancelWaitingRoom={handleCancelWaitingRoom}
+          onViewActiveRoom={handleViewActiveRoom}
+          onCancelActiveRoom={handleCancelPublicChallenge}
         />
       )}
 
@@ -2648,10 +2738,13 @@ export default function TizeApp() {
           myActiveChallenge={
             profile &&
             activeRoom &&
-            activeRoom.is_public === true &&
             activeRoom.host_id === profile.id &&
             (activeRoom.status === 'waiting' ||
-              activeRoom.status === 'pending_host')
+              activeRoom.status === 'pending_host' ||
+              activeRoom.status === 'playing') &&
+            (activeRoom.is_public !== true ||
+              !activeRoom.expires_at ||
+              new Date(activeRoom.expires_at).getTime() > popupClockMs)
               ? activeRoom
               : null
           }
@@ -2669,12 +2762,8 @@ export default function TizeApp() {
           onCancelChallengeById={handleCancelPublicChallenge}
           onExpirePublicChallenge={handleExpirePublicChallenge}
           onViewMyActiveChallenge={() => {
-            if (activeRoom && activeRoom.status === 'pending_host') {
-              setShowPublicChallengeModal(false);
-              setRespondError('');
-              setPublicJoinedRoom(activeRoom);
-            } else {
-              setPublicChallengeModalView('waiting');
+            if (activeRoom) {
+              handleViewActiveRoom(activeRoom);
             }
           }}
           onAcceptChallenge={handleAcceptPublicChallenge}

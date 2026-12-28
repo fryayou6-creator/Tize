@@ -681,6 +681,20 @@ export async function createSupabaseRoom(
     }
 
     if (!error) {
+      if (data && typeof data === 'object') {
+        const rec = data as Record<string, unknown>;
+        if (rec.ok === false) {
+          const rpcErrorMsg =
+            typeof rec.error === 'string' && rec.error.trim().length > 0
+              ? rec.error.trim()
+              : 'Nou pa rive kreye chanm nan sou sèvè a.';
+          console.error('[Tizè create_room] data.error:', rec);
+          return {
+            room: null,
+            error: rpcErrorMsg,
+          };
+        }
+      }
       const parsed = parseRoomRpcResponse(data);
       if (parsed.room) {
         return { room: parsed.room, newBalance: parsed.newBalance };
@@ -949,6 +963,48 @@ export async function fetchMyActivePublicChallenge(
     return null;
   }
   return normalized;
+}
+
+export async function fetchMyActiveRoom(
+  userId: string
+): Promise<SupabaseRoom | null> {
+  if (!supabase || !userId) return null;
+
+  const { data, error } = await supabase
+    .from('rooms')
+    .select('*')
+    .eq('host_id', userId)
+    .in('status', ['waiting', 'pending_host', 'playing'])
+    .order('created_at', { ascending: false })
+    .limit(5);
+
+  if (error) {
+    console.warn('[Tizè fetchMyActiveRoom] Erè:', error.message);
+    return null;
+  }
+
+  if (!Array.isArray(data) || data.length === 0) return null;
+
+  const nowMs = Date.now();
+  for (const raw of data) {
+    const normalized = normalizeRoomRow(raw as Record<string, unknown>);
+    if (normalized.host_id !== userId) continue;
+    if (
+      normalized.status !== 'waiting' &&
+      normalized.status !== 'pending_host' &&
+      normalized.status !== 'playing'
+    ) {
+      continue;
+    }
+    const isExpiredPublic =
+      normalized.is_public === true &&
+      Boolean(normalized.expires_at) &&
+      new Date(normalized.expires_at!).getTime() <= nowMs;
+    if (isExpiredPublic) continue;
+    return normalized;
+  }
+
+  return null;
 }
 
 export async function checkPublicRoomAvailabilityById(

@@ -253,6 +253,21 @@ begin
     raise exception 'Pwofil ou pa jwenn. Tanpri rekonekte.';
   end if;
 
+  -- Bloke kreyasyon yon lòt chanm si itilizatè a deja gen yon defi/chanm aktif
+  if exists (
+    select 1
+    from public.rooms r
+    where r.host_id = v_uid
+      and r.status in ('waiting', 'pending_host', 'playing')
+      and (
+        coalesce(r.is_public, false) = false
+        or r.expires_at is null
+        or r.expires_at > now()
+      )
+  ) then
+    raise exception 'Ou deja gen yon defi aktif. Anile li anvan ou kreye yon lòt.';
+  end if;
+
   if v_profile.balance < p_stake then
     raise exception 'Ou pa gen ase kòb nan balans ou (% HTG) pou miz sa a.', v_profile.balance;
   end if;

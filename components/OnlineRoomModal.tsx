@@ -12,6 +12,7 @@ interface OnlineRoomModalProps {
   profile: UserProfile | null;
   balance: number;
   activeRoom: SupabaseRoom | null;
+  myActiveRoom?: SupabaseRoom | null;
   hostProfile?: PlayerBadgeInfo | null;
   guestProfile?: PlayerBadgeInfo | null;
   busy: boolean;
@@ -20,12 +21,15 @@ interface OnlineRoomModalProps {
   onCreateRoom: (stake: number) => Promise<{ error?: string }>;
   onJoinRoom: (code: string) => Promise<{ error?: string }>;
   onCancelWaitingRoom: () => void;
+  onViewActiveRoom?: (room: SupabaseRoom) => void;
+  onCancelActiveRoom?: (roomId: string) => Promise<void>;
 }
 
 export default function OnlineRoomModal({
   profile,
   balance,
   activeRoom,
+  myActiveRoom = null,
   hostProfile,
   guestProfile,
   busy,
@@ -34,6 +38,8 @@ export default function OnlineRoomModal({
   onCreateRoom,
   onJoinRoom,
   onCancelWaitingRoom,
+  onViewActiveRoom,
+  onCancelActiveRoom,
 }: OnlineRoomModalProps) {
   const [tab, setTab] = useState<'create' | 'join'>('create');
   const [stakeText, setStakeText] = useState(
@@ -50,11 +56,24 @@ export default function OnlineRoomModal({
   );
   const { pot, fee, winnerPayout } = breakdown;
 
+  const isBlockedByActiveRoom = Boolean(
+    profile &&
+      myActiveRoom &&
+      myActiveRoom.host_id === profile.id &&
+      (myActiveRoom.status === 'waiting' ||
+        myActiveRoom.status === 'pending_host' ||
+        myActiveRoom.status === 'playing')
+  );
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile) {
       onClose();
       onOpenAuth();
+      return;
+    }
+    if (isBlockedByActiveRoom && myActiveRoom) {
+      setError('Ou deja gen yon defi aktif. Anile li anvan ou kreye yon lòt.');
       return;
     }
     if (!Number.isFinite(parsedStake) || parsedStake < MIN_BET) {
@@ -364,7 +383,45 @@ export default function OnlineRoomModal({
                   </div>
                 </div>
 
-                {error && (
+                {isBlockedByActiveRoom && myActiveRoom && (
+                  <div className="rounded-xl bg-[#e50914]/15 border border-[#e50914]/45 p-3.5 space-y-2.5">
+                    <div className="flex items-start gap-2 text-xs text-white leading-relaxed">
+                      <AlertCircle className="h-4 w-4 text-[#e50914] shrink-0 mt-0.5" />
+                      <span className="font-semibold">
+                        Ou deja gen yon defi aktif. Anile li anvan ou kreye yon lòt.
+                      </span>
+                    </div>
+                    <div
+                      className={`grid gap-2 ${
+                        myActiveRoom.status !== 'playing' && onCancelActiveRoom
+                          ? 'grid-cols-2'
+                          : 'grid-cols-1'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => onViewActiveRoom?.(myActiveRoom)}
+                        className="h-10 rounded-xl bg-white hover:bg-white/90 disabled:opacity-50 text-[#0b0b0d] text-xs font-bold transition"
+                      >
+                        Wè / Anile defi aktif la
+                      </button>
+                      {myActiveRoom.status !== 'playing' && onCancelActiveRoom && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void onCancelActiveRoom(myActiveRoom.id)}
+                          className="h-10 flex items-center justify-center gap-1.5 rounded-xl bg-[#0b0b0d] hover:bg-[#e50914]/20 border border-[#e50914]/45 text-xs font-semibold text-red-200 hover:text-white disabled:opacity-50 transition"
+                        >
+                          {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                          <span>Anile</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {error && !isBlockedByActiveRoom && (
                   <div className="flex items-start gap-2 rounded-xl bg-[#e50914]/15 border border-[#e50914]/35 p-3 text-sm text-white">
                     <AlertCircle className="h-4 w-4 text-[#e50914] shrink-0 mt-0.5" />
                     <span>{error}</span>
@@ -373,8 +430,8 @@ export default function OnlineRoomModal({
 
                 <button
                   type="submit"
-                  disabled={busy}
-                  className="w-full h-12 flex items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] disabled:opacity-50 text-white text-sm font-bold transition active:scale-[0.98]"
+                  disabled={busy || isBlockedByActiveRoom}
+                  className="w-full h-12 flex items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] disabled:bg-white/10 disabled:text-[#a1a1aa] disabled:cursor-not-allowed text-white text-sm font-bold transition active:scale-[0.98]"
                 >
                   {busy && <Loader2 className="h-4 w-4 animate-spin" />}
                   <span>Kreye Chanm an Dirèk</span>
