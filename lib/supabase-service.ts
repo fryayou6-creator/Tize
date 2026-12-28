@@ -15,6 +15,8 @@ import {
   WalletRequestType,
 } from './types';
 
+let realtimeChannelSeq = 0;
+
 function translateAuthError(message: string): string {
   const lower = message.toLowerCase();
   if (lower.includes('invalid login credentials')) {
@@ -365,7 +367,7 @@ export function subscribeToMyProfile(
   if (!supabase || !userId) return () => {};
 
   const channel = supabase
-    .channel(`tize-profile-${userId}`)
+    .channel(`tize-profile-${userId}-${++realtimeChannelSeq}`)
     .on(
       'postgres_changes',
       {
@@ -386,7 +388,7 @@ export function subscribeToMyProfile(
     .subscribe();
 
   return () => {
-    supabase?.removeChannel(channel);
+    void supabase?.removeChannel(channel);
   };
 }
 
@@ -1104,7 +1106,7 @@ export function subscribeToSupabaseRoom(
   const normalized = normalizeRoomCode(code);
 
   const channel = supabase
-    .channel(`tize-room-${normalized}`)
+    .channel(`tize-room-${normalized}-${++realtimeChannelSeq}`)
     .on(
       'postgres_changes',
       {
@@ -1136,7 +1138,7 @@ export function subscribeToSupabaseRoom(
     .subscribe();
 
   return () => {
-    supabase?.removeChannel(channel);
+    void supabase?.removeChannel(channel);
   };
 }
 
@@ -1147,7 +1149,7 @@ export function subscribeToPublicChallenges(
   if (!supabase) return () => {};
 
   const channel = supabase
-    .channel('tize-public-challenges')
+    .channel(`tize-public-challenges-${++realtimeChannelSeq}`)
     .on(
       'postgres_changes',
       {
@@ -1199,7 +1201,7 @@ export function subscribeToPublicChallenges(
     .subscribe();
 
   return () => {
-    supabase?.removeChannel(channel);
+    void supabase?.removeChannel(channel);
   };
 }
 
