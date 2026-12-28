@@ -43,6 +43,7 @@ import {
   checkPublicRoomAvailabilityById,
   createSupabaseRoom,
   fetchActivePublicChallenges,
+  fetchMyActivePublicChallenge,
   fetchMySupabaseTransactions,
   fetchProfileById,
   fetchProfilesByIds,
@@ -152,6 +153,9 @@ export default function TizeApp() {
   const [showBetBotModal, setShowBetBotModal] = useState(false);
   const [showOnlineModal, setShowOnlineModal] = useState(false);
   const [showPublicChallengeModal, setShowPublicChallengeModal] = useState(false);
+  const [publicChallengeModalView, setPublicChallengeModalView] = useState<
+    'lobby' | 'waiting'
+  >('lobby');
   const [publicJoinedRoom, setPublicJoinedRoom] = useState<SupabaseRoom | null>(null);
   const [pendingHostRoom, setPendingHostRoom] = useState<SupabaseRoom | null>(null);
   const [respondBusy, setRespondBusy] = useState(false);
@@ -159,6 +163,9 @@ export default function TizeApp() {
   const [incomingPublicChallenges, setIncomingPublicChallenges] = useState<
     SupabaseRoom[]
   >([]);
+  const [dismissedPopupIds, setDismissedPopupIds] = useState<string[]>([]);
+  const [hiddenListChallengeIds, setHiddenListChallengeIds] = useState<string[]>([]);
+  const [popupClockMs, setPopupClockMs] = useState<number>(() => Date.now());
   const [acceptingChallengeId, setAcceptingChallengeId] = useState<string | null>(
     null
   );
@@ -196,7 +203,6 @@ export default function TizeApp() {
   const showPublicChallengeModalRef = useRef<boolean>(showPublicChallengeModal);
   const publicJoinedRoomRef = useRef<SupabaseRoom | null>(publicJoinedRoom);
   const pendingHostRoomRef = useRef<SupabaseRoom | null>(pendingHostRoom);
-  const dismissedChallengeIdsRef = useRef<Set<string>>(new Set());
   const finishCalledForRoomRef = useRef<string | null>(null);
   const betBotSettledRef = useRef<boolean>(false);
 
@@ -359,8 +365,19 @@ export default function TizeApp() {
       const loaded = await loadOrCreateProfile(user.id, user.email, fallbackName);
       if (active && loaded) {
         setProfile(loaded);
-        const txs = await fetchMySupabaseTransactions(loaded.id);
-        if (active) setRemoteTransactions(txs);
+        const [txs, myActivePublic] = await Promise.all([
+          fetchMySupabaseTransactions(loaded.id),
+          fetchMyActivePublicChallenge(loaded.id),
+        ]);
+        if (active) {
+          setRemoteTransactions(txs);
+          if (myActivePublic && !activeRoomRef.current) {
+            setActiveRoom(myActivePublic);
+            if (myActivePublic.status === 'pending_host') {
+              setPublicJoinedRoom(myActivePublic);
+            }
+          }
+        }
       }
     };
 
@@ -380,8 +397,19 @@ export default function TizeApp() {
       void loadOrCreateProfile(user.id, user.email, fallbackName).then(async (loaded) => {
         if (!active || !loaded) return;
         setProfile(loaded);
-        const txs = await fetchMySupabaseTransactions(loaded.id);
-        if (active) setRemoteTransactions(txs);
+        const [txs, myActivePublic] = await Promise.all([
+          fetchMySupabaseTransactions(loaded.id),
+          fetchMyActivePublicChallenge(loaded.id),
+        ]);
+        if (active) {
+          setRemoteTransactions(txs);
+          if (myActivePublic && !activeRoomRef.current) {
+            setActiveRoom(myActivePublic);
+            if (myActivePublic.status === 'pending_host') {
+              setPublicJoinedRoom(myActivePublic);
+            }
+          }
+        }
       });
     });
 
@@ -1109,6 +1137,7 @@ export default function TizeApp() {
       setShowResultModal(false);
       setConfirmLeave(null);
       setPublicJoinedRoom(null);
+      setPublicChallengeModalView('waiting');
       setResetSignal((s) => s + 1);
       setActiveRoom(res.room);
       return {};
@@ -1189,40 +1218,55 @@ export default function TizeApp() {
     setShowOnlineModal(false);
   }, [refreshProfileAndTransactions, showErrorToast]);
 
-  const handleCancelPublicChallenge = useCallback(async () => {
-    const roomSnap = activeRoomRef.current;
-    const currProfile = profileRef.current;
-
-    if (
-      roomSnap &&
-      (roomSnap.status === 'waiting' || roomSnap.status === 'pending_host') &&
-      currProfile
-    ) {
-      setOnlineBusy(true);
-      const res = await respondToPublicChallenge(roomSnap.id, false);
-      setOnlineBusy(false);
-
-      if (!res.ok) {
-        showErrorToast(
-          res.error || 'Nou pa rive anile defi piblik la. Eseye ankò.'
-        );
-        return;
-      }
-
-      if (typeof res.newBalance === 'number') {
-        setProfile((prev) =>
-          prev ? { ...prev, balance: res.newBalance! } : prev
-        );
-      }
-      await refreshProfileAndTransactions(currProfile.id, currProfile.email);
-    }
-
-    setActiveRoom(null);
-    setPublicJoinedRoom(null);
-    setPendingHostRoom(null);
-    setRespondError('');
+  // Close waiting modal locally WITHOUT calling respond_to_challenge(id, false)
+  // so the creator's public challenge stays status === 'waiting' in the background.
+  const handleClosePublicChallengeKeepActive = useCallback(() => {
     setShowPublicChallengeModal(false);
-  }, [refreshProfileAndTransactions, showErrorToast]);
+    setPublicPopupError('');
+  }, []);
+
+  const handleCancelPublicChallenge = useCallback(
+    async (roomIdOverride?: string) => {
+      const roomSnap = activeRoomRef.current;
+      const currProfile = profileRef.current;
+      const targetId =
+        roomIdOverride ||
+        (roomSnap &&
+        (roomSnap.status === 'waiting' || roomSnap.status === 'pending_host')
+          ? roomSnap.id
+          : null);
+
+      if (targetId && currProfile) {
+        setOnlineBusy(true);
+        const res = await respondToPublicChallenge(targetId, false);
+        setOnlineBusy(false);
+
+        if (!res.ok) {
+          showErrorToast(
+            res.error || 'Nou pa rive anile defi piblik la. Eseye ankò.'
+          );
+          return;
+        }
+
+        if (typeof res.newBalance === 'number') {
+          setProfile((prev) =>
+            prev ? { ...prev, balance: res.newBalance! } : prev
+          );
+        }
+        await refreshProfileAndTransactions(currProfile.id, currProfile.email);
+      }
+
+      if (!targetId || roomSnap?.id === targetId) {
+        setActiveRoom(null);
+      }
+      setPublicJoinedRoom((prev) => (prev && prev.id === targetId ? null : prev));
+      setPendingHostRoom((prev) => (prev && prev.id === targetId ? null : prev));
+      setRespondError('');
+      setPublicChallengeModalView('lobby');
+      setShowPublicChallengeModal(false);
+    },
+    [refreshProfileAndTransactions, showErrorToast]
+  );
 
   const handleExpirePublicChallenge = useCallback(async () => {
     const roomSnap = activeRoomRef.current;
@@ -1260,7 +1304,6 @@ export default function TizeApp() {
 
       const unavailableMsg = 'Chanm sa pa disponib.';
       const removeAndNotifyUnavailable = () => {
-        dismissedChallengeIdsRef.current.add(challenge.id);
         setIncomingPublicChallenges((prev) =>
           prev.filter((r) => r.id !== challenge.id)
         );
@@ -1302,9 +1345,7 @@ export default function TizeApp() {
         }
         setPublicPopupError(realErr);
         const refreshed = await fetchActivePublicChallenges(currProfile.id);
-        setIncomingPublicChallenges(
-          refreshed.filter((r) => !dismissedChallengeIdsRef.current.has(r.id))
-        );
+        setIncomingPublicChallenges(refreshed);
         return;
       }
 
@@ -1318,6 +1359,7 @@ export default function TizeApp() {
       playClickSound(prefsRef.current.soundEnabled);
       setPublicPopupError('');
       setRespondError('');
+      setShowPublicChallengeModal(false);
       setIncomingPublicChallenges((prev) =>
         prev.filter((r) => r.id !== challenge.id)
       );
@@ -1409,10 +1451,18 @@ export default function TizeApp() {
     showErrorToast('Ou anile defi a. Miz ou ranbouse.');
   }, [refreshProfileAndTransactions, showErrorToast]);
 
+  // Pressing "Non" on the floating popup ONLY dismisses the popup;
+  // it MUST stay visible in "Lis Defi ki Disponib".
   const handleDeclinePublicChallenge = useCallback((roomId: string) => {
-    dismissedChallengeIdsRef.current.add(roomId);
+    setDismissedPopupIds((prev) => (prev.includes(roomId) ? prev : [...prev, roomId]));
     setPublicPopupError('');
-    setIncomingPublicChallenges((prev) => prev.filter((r) => r.id !== roomId));
+  }, []);
+
+  // Pressing "Non" in "Lis Defi ki Disponib" hides that challenge locally from the list only.
+  const handleHideChallengeFromList = useCallback((roomId: string) => {
+    setHiddenListChallengeIds((prev) =>
+      prev.includes(roomId) ? prev : [...prev, roomId]
+    );
   }, []);
 
   const handleExpiredIncomingChallenge = useCallback((roomId: string) => {
@@ -1802,7 +1852,7 @@ export default function TizeApp() {
   const signedInUserId = profile?.id ?? null;
 
   useEffect(() => {
-    if (!signedInUserId || screen !== 'menu') {
+    if (!signedInUserId) {
       return;
     }
 
@@ -1815,13 +1865,13 @@ export default function TizeApp() {
           r.status === 'waiting' &&
           !r.guest_id &&
           r.host_id !== signedInUserId &&
-          !dismissedChallengeIdsRef.current.has(r.id) &&
           (!r.expires_at || new Date(r.expires_at).getTime() > Date.now())
       );
 
     const syncActivePublic = async () => {
       const list = await fetchActivePublicChallenges(signedInUserId);
       if (cancelled) return;
+      setPopupClockMs(Date.now());
       setIncomingPublicChallenges(filterValid(list));
     };
 
@@ -1834,14 +1884,16 @@ export default function TizeApp() {
         if (room.is_public !== true) return;
         if (room.host_id === signedInUserId) return;
 
+        const now = Date.now();
+        setPopupClockMs(now);
         const isActive =
           room.status === 'waiting' &&
           !room.guest_id &&
-          (!room.expires_at || new Date(room.expires_at).getTime() > Date.now());
+          (!room.expires_at || new Date(room.expires_at).getTime() > now);
 
         setIncomingPublicChallenges((prev) => {
           const without = prev.filter((r) => r.id !== room.id);
-          if (!isActive || dismissedChallengeIdsRef.current.has(room.id)) {
+          if (!isActive) {
             return without;
           }
           return [room, ...without];
@@ -1864,7 +1916,7 @@ export default function TizeApp() {
       unsubscribe();
       window.clearInterval(pollId);
     };
-  }, [signedInUserId, screen]);
+  }, [signedInUserId]);
 
   const isBotMatchActive =
     screen === 'playing' &&
@@ -2255,8 +2307,22 @@ export default function TizeApp() {
             setShowOnlineModal(true);
           }}
           onOpenPublicChallenge={() => {
-            if (!requireAuth('Konekte oswa kreye yon kont pou lanse yon Defi Piblik.')) return;
+            const currProfile = requireAuth(
+              'Konekte oswa kreye yon kont pou lanse yon Defi Piblik.'
+            );
+            if (!currProfile) return;
+            setPublicPopupError('');
+            setPublicChallengeModalView('lobby');
             setShowPublicChallengeModal(true);
+            void fetchMyActivePublicChallenge(currProfile.id).then((myActive) => {
+              if (!myActive) return;
+              setActiveRoom(myActive);
+              if (myActive.status === 'pending_host') {
+                setShowPublicChallengeModal(false);
+                setRespondError('');
+                setPublicJoinedRoom(myActive);
+              }
+            });
           }}
           onOpenWallet={(tab) => {
             if (!requireAuth('Konekte oswa kreye yon kont pou fè depo oswa retrè.')) return;
@@ -2499,14 +2565,16 @@ export default function TizeApp() {
             setShowBetBotModal(false);
             setShowOnlineModal(false);
             setShowPublicChallengeModal(false);
+            setPublicChallengeModalView('lobby');
             setPublicJoinedRoom(null);
             setPendingHostRoom(null);
             setRespondBusy(false);
             setRespondError('');
             setIncomingPublicChallenges([]);
+            setDismissedPopupIds([]);
+            setHiddenListChallengeIds([]);
             setAcceptingChallengeId(null);
             setPublicPopupError('');
-            dismissedChallengeIdsRef.current.clear();
             setShowAdmin(false);
             setShowHistory(false);
             setShowResultModal(false);
@@ -2577,19 +2645,40 @@ export default function TizeApp() {
         <PublicChallengeModal
           profile={profile}
           balance={displayBalance}
-          activeRoom={
+          myActiveChallenge={
+            profile &&
             activeRoom &&
-            activeRoom.status === 'waiting' &&
-            activeRoom.is_public === true
+            activeRoom.is_public === true &&
+            activeRoom.host_id === profile.id &&
+            (activeRoom.status === 'waiting' ||
+              activeRoom.status === 'pending_host')
               ? activeRoom
               : null
           }
+          availableChallenges={incomingPublicChallenges.filter(
+            (c) => !hiddenListChallengeIds.includes(c.id)
+          )}
+          roomProfiles={roomProfiles}
+          initialView={publicChallengeModalView}
           busy={onlineBusy}
-          onClose={() => setShowPublicChallengeModal(false)}
+          acceptingChallengeId={acceptingChallengeId}
+          listError={publicPopupError}
+          onCloseKeepActive={handleClosePublicChallengeKeepActive}
           onOpenAuth={() => setShowAuth(true)}
           onCreatePublicChallenge={handleCreatePublicChallenge}
-          onCancelPublicChallenge={handleCancelPublicChallenge}
+          onCancelChallengeById={handleCancelPublicChallenge}
           onExpirePublicChallenge={handleExpirePublicChallenge}
+          onViewMyActiveChallenge={() => {
+            if (activeRoom && activeRoom.status === 'pending_host') {
+              setShowPublicChallengeModal(false);
+              setRespondError('');
+              setPublicJoinedRoom(activeRoom);
+            } else {
+              setPublicChallengeModalView('waiting');
+            }
+          }}
+          onAcceptChallenge={handleAcceptPublicChallenge}
+          onHideFromList={handleHideChallengeFromList}
         />
       )}
 
@@ -2641,7 +2730,8 @@ export default function TizeApp() {
               c.status === 'waiting' &&
               !c.guest_id &&
               c.host_id !== profile.id &&
-              (!c.expires_at || new Date(c.expires_at).getTime() > Date.now())
+              !dismissedPopupIds.includes(c.id) &&
+              (!c.expires_at || new Date(c.expires_at).getTime() > popupClockMs)
           );
           if (!activePopupChallenge) return null;
           return (

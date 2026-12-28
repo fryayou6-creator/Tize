@@ -2,22 +2,46 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { AlertCircle, Loader2, Radio, Timer, X } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  List,
+  Loader2,
+  Plus,
+  Radio,
+  Timer,
+  X,
+} from 'lucide-react';
 import { computeBetBreakdown } from '@/lib/gomoku-core';
 import { isSupabaseConfigured, SUPABASE_MISSING_CONFIG_MSG } from '@/lib/supabase';
-import { formatHTG, MIN_BET, SupabaseRoom, UserProfile } from '@/lib/types';
+import {
+  formatHTG,
+  MIN_BET,
+  PlayerBadgeInfo,
+  SupabaseRoom,
+  UserProfile,
+} from '@/lib/types';
 import PlayerAvatar from './PlayerAvatar';
 
 interface PublicChallengeModalProps {
   profile: UserProfile | null;
   balance: number;
-  activeRoom: SupabaseRoom | null;
+  myActiveChallenge: SupabaseRoom | null;
+  availableChallenges: SupabaseRoom[];
+  roomProfiles: Record<string, PlayerBadgeInfo>;
+  initialView: 'lobby' | 'waiting';
   busy: boolean;
-  onClose: () => void;
+  acceptingChallengeId: string | null;
+  listError: string;
+  onCloseKeepActive: () => void;
   onOpenAuth: () => void;
   onCreatePublicChallenge: (stake: number) => Promise<{ error?: string }>;
-  onCancelPublicChallenge: () => Promise<void>;
+  onCancelChallengeById: (roomId: string) => Promise<void>;
   onExpirePublicChallenge: () => Promise<void>;
+  onViewMyActiveChallenge: () => void;
+  onAcceptChallenge: (challenge: SupabaseRoom) => Promise<void>;
+  onHideFromList: (roomId: string) => void;
 }
 
 function formatCountdown(totalSeconds: number): string {
@@ -27,22 +51,43 @@ function formatCountdown(totalSeconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
+function getSecondsRemaining(expiresAt: string | null | undefined, nowMs: number): number {
+  if (!expiresAt) return 300;
+  return Math.max(0, Math.ceil((new Date(expiresAt).getTime() - nowMs) / 1000));
+}
+
 export default function PublicChallengeModal({
   profile,
   balance,
-  activeRoom,
+  myActiveChallenge,
+  availableChallenges,
+  roomProfiles,
+  initialView,
   busy,
-  onClose,
+  acceptingChallengeId,
+  listError,
+  onCloseKeepActive,
   onOpenAuth,
   onCreatePublicChallenge,
-  onCancelPublicChallenge,
+  onCancelChallengeById,
   onExpirePublicChallenge,
+  onViewMyActiveChallenge,
+  onAcceptChallenge,
+  onHideFromList,
 }: PublicChallengeModalProps) {
+  const [view, setView] = useState<'lobby' | 'waiting'>(
+    initialView === 'waiting' && myActiveChallenge?.status === 'waiting'
+      ? 'waiting'
+      : 'lobby'
+  );
+  const [lobbyTab, setLobbyTab] = useState<'create' | 'list'>(
+    initialView === 'lobby' && availableChallenges.length > 0 ? 'list' : 'create'
+  );
   const [stakeText, setStakeText] = useState(
     String(Math.min(MIN_BET, Math.max(MIN_BET, balance)))
   );
   const [error, setError] = useState('');
-  const [secondsLeft, setSecondsLeft] = useState(300);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const expiredTriggeredForRef = useRef<string | null>(null);
 
   const parsedStake = Math.floor(Number(stakeText));
@@ -51,40 +96,87 @@ export default function PublicChallengeModal({
     true
   );
 
-  // Live 5:00 countdown strictly driven by activeRoom.expires_at
-  const activeRoomId = activeRoom?.id ?? null;
-  const activeExpiresAt = activeRoom?.expires_at ?? null;
-  const activeStatus = activeRoom?.status ?? null;
-
+  // Sync view when initialView prop flips to 'waiting' after creating a challenge
   useEffect(() => {
-    if (!activeRoomId || activeStatus !== 'waiting') return;
+    if (initialView === 'waiting' && myActiveChallenge?.status === 'waiting') {
+      const id = window.requestAnimationFrame(() => {
+        setView('waiting');
+      });
+      return () => window.cancelAnimationFrame(id);
+    }
+    if (view === 'waiting' && (!myActiveChallenge || myActiveChallenge.status !== 'waiting')) {
+      const id = window.requestAnimationFrame(() => {
+        setView('lobby');
+      });
+      return () => window.cancelAnimationFrame(id);
+    }
+  }, [initialView, myActiveChallenge, view]);
 
-    const targetMs = activeExpiresAt
-      ? new Date(activeExpiresAt).getTime()
-      : Date.now() + 5 * 60 * 1000;
-
-    const updateTimer = () => {
-      const rem = Math.max(0, Math.ceil((targetMs - Date.now()) / 1000));
-      setSecondsLeft(rem);
-      if (rem === 0 && expiredTriggeredForRef.current !== activeRoomId) {
-        expiredTriggeredForRef.current = activeRoomId;
-        void onExpirePublicChallenge();
-      }
-    };
-
-    const rafId = window.requestAnimationFrame(updateTimer);
-    const intervalId = window.setInterval(updateTimer, 1000);
+  // 1-second clock tick for all live MM:SS countdowns (active card, waiting screen, and list)
+  useEffect(() => {
+    const rafId = window.requestAnimationFrame(() => {
+      setNowMs(Date.now());
+    });
+    const intervalId = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
 
     return () => {
       window.cancelAnimationFrame(rafId);
       window.clearInterval(intervalId);
     };
-  }, [activeRoomId, activeExpiresAt, activeStatus, onExpirePublicChallenge]);
+  }, []);
+
+  // Auto-expire creator's active waiting challenge when countdown hits 0
+  const activeChallengeId = myActiveChallenge?.id ?? null;
+  const activeChallengeStatus = myActiveChallenge?.status ?? null;
+  const activeChallengeExpiresAt = myActiveChallenge?.expires_at ?? null;
+
+  useEffect(() => {
+    if (!activeChallengeId || activeChallengeStatus !== 'waiting') return;
+    if (!activeChallengeExpiresAt) return;
+    const rem = Math.max(
+      0,
+      Math.ceil((new Date(activeChallengeExpiresAt).getTime() - nowMs) / 1000)
+    );
+    if (rem === 0 && expiredTriggeredForRef.current !== activeChallengeId) {
+      expiredTriggeredForRef.current = activeChallengeId;
+      void onExpirePublicChallenge();
+    }
+  }, [
+    activeChallengeId,
+    activeChallengeStatus,
+    activeChallengeExpiresAt,
+    nowMs,
+    onExpirePublicChallenge,
+  ]);
+
+  // Only show still-valid, non-expired challenges in "Lis Defi ki Disponib"
+  const liveAvailableChallenges = availableChallenges.filter(
+    (c) =>
+      c.is_public === true &&
+      c.status === 'waiting' &&
+      !c.guest_id &&
+      (!profile || c.host_id !== profile.id) &&
+      (!c.expires_at || new Date(c.expires_at).getTime() > nowMs)
+  );
+
+  const myActiveSecondsLeft = myActiveChallenge
+    ? getSecondsRemaining(myActiveChallenge.expires_at, nowMs)
+    : 0;
+
+  const isMyActiveLive = Boolean(
+    myActiveChallenge &&
+      (myActiveChallenge.status === 'waiting' ||
+        myActiveChallenge.status === 'pending_host') &&
+      (!myActiveChallenge.expires_at ||
+        new Date(myActiveChallenge.expires_at).getTime() > nowMs)
+  );
 
   const handleLaunch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile) {
-      onClose();
+      onCloseKeepActive();
       onOpenAuth();
       return;
     }
@@ -98,10 +190,15 @@ export default function PublicChallengeModal({
     }
     setError('');
     const res = await onCreatePublicChallenge(parsedStake);
-    if (res.error) setError(res.error);
+    if (res.error) {
+      setError(res.error);
+    } else {
+      setView('waiting');
+    }
   };
 
   const quickStakes = [250, 500, 1000, 2000];
+  const showingWaiting = view === 'waiting' && isMyActiveLive && myActiveChallenge?.status === 'waiting';
 
   return (
     <div
@@ -109,34 +206,37 @@ export default function PublicChallengeModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="public-challenge-title"
-      onClick={activeRoom ? undefined : onClose}
+      onClick={onCloseKeepActive}
     >
       <motion.div
         initial={{ opacity: 0, y: 24, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-[#141418] border border-[#e50914]/35 p-5 sm:p-6 shadow-2xl"
+        className="w-full sm:max-w-lg max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-[#141418] border border-[#e50914]/35 p-5 sm:p-6 shadow-2xl"
       >
-        <div className="flex items-start justify-between gap-4 mb-5">
-          <div>
+        {/* Header */}
+        <div className="flex items-start justify-between gap-4 mb-4">
+          <div className="min-w-0">
             <p className="text-xs font-semibold text-[#e50914] mb-1 flex items-center gap-1.5">
-              <Radio className="h-3.5 w-3.5" />
+              <Radio className="h-3.5 w-3.5 shrink-0" />
               <span>Defi Piblik · Tout Jwè Anliy</span>
             </p>
             <h2
               id="public-challenge-title"
               className="font-display text-xl font-bold text-white"
             >
-              {activeRoom ? 'Defi Piblik An Atant' : 'Jwenn yon Jwè pou Defye'}
+              {showingWaiting ? 'Defi Piblik An Atant' : 'Jwenn yon Jwè pou Defye'}
             </h2>
           </div>
           <button
             type="button"
-            disabled={busy}
-            onClick={activeRoom ? () => void onCancelPublicChallenge() : onClose}
-            aria-label={activeRoom ? 'Anile epi fèmen' : 'Fèmen'}
-            className="flex h-10 w-10 items-center justify-center rounded-lg text-[#a1a1aa] hover:text-white hover:bg-white/10 disabled:opacity-50 transition"
+            onClick={onCloseKeepActive}
+            aria-label={
+              showingWaiting ? 'Fèmen (kite defi a aktif)' : 'Fèmen'
+            }
+            title={showingWaiting ? 'Fèmen (kite defi a aktif)' : 'Fèmen'}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[#a1a1aa] hover:text-white hover:bg-white/10 transition"
           >
             <X className="h-5 w-5" />
           </button>
@@ -150,7 +250,7 @@ export default function PublicChallengeModal({
             </div>
             <button
               type="button"
-              onClick={onClose}
+              onClick={onCloseKeepActive}
               className="w-full h-11 rounded-xl bg-white text-[#0b0b0d] text-sm font-bold"
             >
               Fèmen
@@ -159,12 +259,12 @@ export default function PublicChallengeModal({
         ) : !profile ? (
           <div className="space-y-4">
             <p className="text-sm text-[#a1a1aa] leading-relaxed">
-              Konekte ak kont Tizè ou a pou voye yon defi piblik bay tout lòt jwè ki anliy yo.
+              Konekte ak kont Tizè ou a pou voye yon defi piblik oswa aksepte defi lòt jwè ki anliy yo.
             </p>
             <button
               type="button"
               onClick={() => {
-                onClose();
+                onCloseKeepActive();
                 onOpenAuth();
               }}
               className="w-full h-12 rounded-xl bg-[#e50914] hover:bg-[#cc0812] text-white text-sm font-bold transition"
@@ -172,8 +272,8 @@ export default function PublicChallengeModal({
               Konekte oswa Kreye Kont
             </button>
           </div>
-        ) : activeRoom ? (
-          <div className="space-y-5">
+        ) : showingWaiting && myActiveChallenge ? (
+          <div className="space-y-4">
             <div className="rounded-xl bg-[#0b0b0d] border border-[#e50914]/30 p-5 text-center space-y-3">
               <div className="flex justify-center">
                 <PlayerAvatar
@@ -186,22 +286,22 @@ export default function PublicChallengeModal({
               <div className="inline-flex items-center gap-2 rounded-lg bg-[#141418] border border-white/10 px-3.5 py-1.5">
                 <Timer
                   className={`h-4 w-4 ${
-                    secondsLeft <= 30 ? 'text-[#e50914]' : 'text-amber-400'
+                    myActiveSecondsLeft <= 30 ? 'text-[#e50914]' : 'text-amber-400'
                   }`}
                 />
                 <span
                   className={`font-mono text-2xl font-extrabold tabular-nums ${
-                    secondsLeft <= 30 ? 'text-[#e50914]' : 'text-white'
+                    myActiveSecondsLeft <= 30 ? 'text-[#e50914]' : 'text-white'
                   }`}
                 >
-                  {formatCountdown(secondsLeft)}
+                  {formatCountdown(myActiveSecondsLeft)}
                 </span>
               </div>
               <p className="text-sm font-semibold text-white">
                 Defi w la voye bay tout lòt jwè Tizè ki anliy yo!
               </p>
               <p className="text-xs text-[#a1a1aa] leading-relaxed">
-                Kou yon advèsè aksepte, w ap wè non ak foto profil li pou konfime. Si pèsonn pa antre nan 5 minit, miz ou ap ranbouse otomatikman.
+                Ou ka fèmen fenèt sa a san anile defi a. Kou yon advèsè antre, w ap wè yon popup pou konfime (Jwe / Anile) nenpòt kote w ye nan app la.
               </p>
             </div>
 
@@ -209,19 +309,19 @@ export default function PublicChallengeModal({
               <div className="flex justify-between">
                 <span className="text-[#a1a1aa]">Miz ou</span>
                 <span className="font-mono tabular-nums text-white font-semibold">
-                  {formatHTG(activeRoom.stake)}
+                  {formatHTG(myActiveChallenge.stake)}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#a1a1aa]">Pòt total</span>
                 <span className="font-mono tabular-nums text-white">
-                  {formatHTG(activeRoom.pot)}
+                  {formatHTG(myActiveChallenge.pot)}
                 </span>
               </div>
               <div className="pt-2 border-t border-white/[0.08] flex justify-between font-bold">
                 <span className="text-white">Ganyan an pran (90%)</span>
                 <span className="font-mono tabular-nums text-emerald-400">
-                  {formatHTG(activeRoom.winner_payout)}
+                  {formatHTG(myActiveChallenge.winner_payout)}
                 </span>
               </div>
             </div>
@@ -231,105 +331,330 @@ export default function PublicChallengeModal({
               <span>Ap tann yon jwè aksepte defi a...</span>
             </div>
 
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void onCancelPublicChallenge()}
-              className="w-full h-11 flex items-center justify-center gap-2 rounded-xl bg-transparent hover:bg-white/5 border border-white/15 text-sm font-semibold text-[#a1a1aa] hover:text-white disabled:opacity-50 transition"
-            >
-              {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-              <span>Anile defi piblik la (ranbouse miz)</span>
-            </button>
+            {/* Keep active in background (NO RPC cancel) */}
+            <div className="space-y-2.5 pt-1">
+              <button
+                type="button"
+                onClick={onCloseKeepActive}
+                className="w-full h-11 flex items-center justify-center gap-2 rounded-xl bg-white hover:bg-white/90 text-[#0b0b0d] text-sm font-bold transition active:scale-[0.98]"
+              >
+                <span>Fèmen (kite defi a aktif)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setView('lobby');
+                  setLobbyTab('list');
+                }}
+                className="w-full h-10 flex items-center justify-center gap-2 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/10 text-xs font-semibold text-white transition"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>
+                  Wè Lis Defi ki Disponib ({liveAvailableChallenges.length})
+                </span>
+              </button>
+
+              {/* Separate explicit cancel button calling respond_to_challenge(id, false) */}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void onCancelChallengeById(myActiveChallenge.id)}
+                className="w-full h-11 flex items-center justify-center gap-2 rounded-xl bg-[#e50914]/10 hover:bg-[#e50914]/20 border border-[#e50914]/45 text-sm font-semibold text-red-200 hover:text-white disabled:opacity-50 transition"
+              >
+                {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+                <span>Anile defi a (ranbouse miz)</span>
+              </button>
+            </div>
           </div>
         ) : (
-          <form onSubmit={handleLaunch} className="space-y-4">
-            <p className="text-sm text-[#a1a1aa] leading-relaxed">
-              Chwazi miz la pou lanse yon defi ouvè pou 5 minit. Tout lòt itilizatè Tizè ki anliy ap resevwa yon notifikasyon.
-            </p>
+          <div className="space-y-4">
+            {/* Active creator challenge banner ("Defi ou a aktif") */}
+            {isMyActiveLive && myActiveChallenge && (
+              <div className="rounded-xl bg-[#e50914]/10 border border-[#e50914]/45 p-3.5 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#e50914] flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full bg-[#e50914] animate-pulse" />
+                      <span>Defi ou a aktif</span>
+                    </p>
+                    <p className="text-sm font-semibold text-white mt-0.5">
+                      Miz: <span className="font-mono tabular-nums">{formatHTG(myActiveChallenge.stake)}</span>
+                    </p>
+                    {myActiveChallenge.status === 'pending_host' && (
+                      <p className="text-xs text-amber-300 mt-0.5">
+                        Yon jwè deja antre — konfime pou kòmanse!
+                      </p>
+                    )}
+                  </div>
+                  <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#0b0b0d] border border-white/10 px-2.5 py-1 shrink-0">
+                    <Timer
+                      className={`h-3.5 w-3.5 ${
+                        myActiveSecondsLeft <= 30 ? 'text-[#e50914]' : 'text-amber-400'
+                      }`}
+                    />
+                    <span
+                      className={`font-mono text-sm font-extrabold tabular-nums ${
+                        myActiveSecondsLeft <= 30 ? 'text-[#e50914]' : 'text-white'
+                      }`}
+                    >
+                      {formatCountdown(myActiveSecondsLeft)}
+                    </span>
+                  </div>
+                </div>
 
-            <div className="flex justify-between text-xs text-[#a1a1aa]">
-              <span>Balans ou</span>
-              <span className="font-mono font-bold text-white">{formatHTG(balance)}</span>
-            </div>
-
-            <div>
-              <label
-                htmlFor="public-challenge-stake"
-                className="block text-sm font-medium text-white mb-1.5"
-              >
-                Kantite miz (HTG)
-              </label>
-              <input
-                id="public-challenge-stake"
-                type="number"
-                min={MIN_BET}
-                step={50}
-                required
-                value={stakeText}
-                onChange={(e) => {
-                  setStakeText(e.target.value);
-                  setError('');
-                }}
-                className="w-full h-12 rounded-xl bg-[#0b0b0d] border border-white/15 px-4 text-base font-mono text-white focus:border-[#e50914] outline-none"
-              />
-              <div className="mt-2 grid grid-cols-4 gap-2">
-                {quickStakes.map((val) => (
+                <div className="grid grid-cols-2 gap-2">
                   <button
-                    key={val}
                     type="button"
+                    disabled={busy}
                     onClick={() => {
-                      setStakeText(String(val));
-                      setError('');
+                      if (myActiveChallenge.status === 'pending_host') {
+                        onViewMyActiveChallenge();
+                      } else {
+                        setView('waiting');
+                      }
                     }}
-                    className={`h-9 rounded-lg text-xs font-mono font-semibold border transition ${
-                      parsedStake === val
-                        ? 'bg-[#e50914]/20 border-[#e50914] text-white'
-                        : 'bg-[#0b0b0d] border-white/10 text-[#a1a1aa] hover:text-white'
-                    }`}
+                    className="h-10 rounded-xl bg-white hover:bg-white/90 text-[#0b0b0d] text-xs font-bold disabled:opacity-50 transition"
                   >
-                    {val}
+                    Wè defi a
                   </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="rounded-xl bg-[#0b0b0d] border border-white/[0.08] p-3.5 space-y-1.5 text-sm">
-              <div className="flex justify-between">
-                <span className="text-[#a1a1aa]">Pòt total (2× miz)</span>
-                <span className="font-mono text-white">{formatHTG(breakdown.pot)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#a1a1aa]">Frè Tizè (10%)</span>
-                <span className="font-mono text-[#a1a1aa]">−{formatHTG(breakdown.fee)}</span>
-              </div>
-              <div className="pt-1.5 border-t border-white/[0.08] flex justify-between font-bold">
-                <span className="text-white">Ganyan an pran (90%)</span>
-                <span className="font-mono text-emerald-400">
-                  {formatHTG(breakdown.winnerPayout)}
-                </span>
-              </div>
-            </div>
-
-            {error && (
-              <div className="flex items-start gap-2 rounded-xl bg-[#e50914]/15 border border-[#e50914]/35 p-3 text-xs text-white">
-                <AlertCircle className="h-4 w-4 text-[#e50914] shrink-0 mt-0.5" />
-                <span>{error}</span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void onCancelChallengeById(myActiveChallenge.id)}
+                    className="h-10 flex items-center justify-center gap-1.5 rounded-xl bg-[#0b0b0d] hover:bg-[#e50914]/20 border border-[#e50914]/45 text-xs font-semibold text-red-200 hover:text-white disabled:opacity-50 transition"
+                  >
+                    {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>Anile</span>
+                  </button>
+                </div>
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={busy}
-              className="w-full h-12 flex items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] disabled:opacity-50 text-white text-sm font-bold transition active:scale-[0.98]"
-            >
-              {busy ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Radio className="h-4 w-4" />
-              )}
-              <span>Lanse Defi Piblik (5:00)</span>
-            </button>
-          </form>
+            {/* Tabs: Kreye Defi | Lis Defi ki Disponib */}
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#0b0b0d] p-1 border border-white/[0.08]">
+              <button
+                type="button"
+                onClick={() => setLobbyTab('create')}
+                className={`h-10 flex items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
+                  lobbyTab === 'create'
+                    ? 'bg-[#e50914] text-white'
+                    : 'text-[#a1a1aa] hover:text-white'
+                }`}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Kreye Defi</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLobbyTab('list')}
+                className={`h-10 flex items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
+                  lobbyTab === 'list'
+                    ? 'bg-[#e50914] text-white'
+                    : 'text-[#a1a1aa] hover:text-white'
+                }`}
+              >
+                <List className="h-3.5 w-3.5" />
+                <span className="truncate">
+                  Lis Defi ki Disponib ({liveAvailableChallenges.length})
+                </span>
+              </button>
+            </div>
+
+            {lobbyTab === 'list' ? (
+              <div className="space-y-3">
+                {listError && (
+                  <div className="flex items-start gap-2 rounded-xl bg-[#e50914]/15 border border-[#e50914]/35 p-3 text-xs text-white">
+                    <AlertCircle className="h-4 w-4 text-[#e50914] shrink-0 mt-0.5" />
+                    <span>{listError}</span>
+                  </div>
+                )}
+
+                {liveAvailableChallenges.length === 0 ? (
+                  <div className="rounded-xl bg-[#0b0b0d] border border-white/[0.08] p-6 text-center space-y-2">
+                    <Radio className="h-7 w-7 text-[#a1a1aa]/60 mx-auto" />
+                    <p className="text-sm font-semibold text-white">
+                      Pa gen okenn defi piblik ki disponib kounye a.
+                    </p>
+                    <p className="text-xs text-[#a1a1aa]">
+                      Lanse pwòp defi ou nan tab &ldquo;Kreye Defi&rdquo; pou envite lòt jwè yo.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 max-h-[45dvh] overflow-y-auto pr-0.5">
+                    {liveAvailableChallenges.map((challenge) => {
+                      const hostInfo = roomProfiles[challenge.host_id];
+                      const hostName =
+                        hostInfo?.username || challenge.host_username || 'Jwè Tizè';
+                      const hostAvatar = hostInfo?.avatar_url ?? null;
+                      const remSec = getSecondsRemaining(challenge.expires_at, nowMs);
+                      const isAccepting = acceptingChallengeId === challenge.id;
+
+                      return (
+                        <div
+                          key={challenge.id}
+                          className="rounded-xl bg-[#0b0b0d] border border-white/[0.09] p-3.5 space-y-3"
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <PlayerAvatar
+                                username={hostName}
+                                avatarUrl={hostAvatar}
+                                size="md"
+                                ringClassName="border-[#e50914]/50"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-sm font-bold text-white truncate">
+                                  {hostName}
+                                </p>
+                                <p className="text-xs text-[#a1a1aa] font-mono tabular-nums">
+                                  Miz: <span className="text-white font-semibold">{formatHTG(challenge.stake)}</span>
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="inline-flex items-center gap-1 rounded-lg bg-[#141418] border border-white/10 px-2.5 py-1 shrink-0">
+                              <Timer
+                                className={`h-3.5 w-3.5 ${
+                                  remSec <= 30 ? 'text-[#e50914]' : 'text-amber-400'
+                                }`}
+                              />
+                              <span
+                                className={`font-mono text-xs font-extrabold tabular-nums ${
+                                  remSec <= 30 ? 'text-[#e50914]' : 'text-white'
+                                }`}
+                              >
+                                {formatCountdown(remSec)}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              disabled={Boolean(acceptingChallengeId)}
+                              onClick={() => onHideFromList(challenge.id)}
+                              className="h-9 rounded-lg bg-[#141418] hover:bg-white/10 border border-white/10 text-xs font-semibold text-[#a1a1aa] hover:text-white disabled:opacity-50 transition"
+                            >
+                              Non
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(acceptingChallengeId)}
+                              onClick={() => void onAcceptChallenge(challenge)}
+                              className="h-9 flex items-center justify-center gap-1.5 rounded-lg bg-[#e50914] hover:bg-[#cc0812] disabled:opacity-50 text-xs font-bold text-white transition"
+                            >
+                              {isAccepting ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Check className="h-3.5 w-3.5" />
+                              )}
+                              <span>Wi (Antre)</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <form onSubmit={handleLaunch} className="space-y-4">
+                <p className="text-sm text-[#a1a1aa] leading-relaxed">
+                  Chwazi miz la pou lanse yon defi ouvè pou 5 minit. Tout lòt itilizatè Tizè ki anliy ap resevwa yon notifikasyon.
+                </p>
+
+                <div className="flex justify-between text-xs text-[#a1a1aa]">
+                  <span>Balans ou</span>
+                  <span className="font-mono font-bold text-white">
+                    {formatHTG(balance)}
+                  </span>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="public-challenge-stake"
+                    className="block text-sm font-medium text-white mb-1.5"
+                  >
+                    Kantite miz (HTG)
+                  </label>
+                  <input
+                    id="public-challenge-stake"
+                    type="number"
+                    min={MIN_BET}
+                    step={50}
+                    required
+                    value={stakeText}
+                    onChange={(e) => {
+                      setStakeText(e.target.value);
+                      setError('');
+                    }}
+                    className="w-full h-12 rounded-xl bg-[#0b0b0d] border border-white/15 px-4 text-base font-mono text-white focus:border-[#e50914] outline-none"
+                  />
+                  <div className="mt-2 grid grid-cols-4 gap-2">
+                    {quickStakes.map((val) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => {
+                          setStakeText(String(val));
+                          setError('');
+                        }}
+                        className={`h-9 rounded-lg text-xs font-mono font-semibold border transition ${
+                          parsedStake === val
+                            ? 'bg-[#e50914]/20 border-[#e50914] text-white'
+                            : 'bg-[#0b0b0d] border-white/10 text-[#a1a1aa] hover:text-white'
+                        }`}
+                      >
+                        {val}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-[#0b0b0d] border border-white/[0.08] p-3.5 space-y-1.5 text-sm">
+                  <div className="flex justify-between">
+                    <span className="text-[#a1a1aa]">Pòt total (2× miz)</span>
+                    <span className="font-mono text-white">
+                      {formatHTG(breakdown.pot)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#a1a1aa]">Frè Tizè (10%)</span>
+                    <span className="font-mono text-[#a1a1aa]">
+                      −{formatHTG(breakdown.fee)}
+                    </span>
+                  </div>
+                  <div className="pt-1.5 border-t border-white/[0.08] flex justify-between font-bold">
+                    <span className="text-white">Ganyan an pran (90%)</span>
+                    <span className="font-mono text-emerald-400">
+                      {formatHTG(breakdown.winnerPayout)}
+                    </span>
+                  </div>
+                </div>
+
+                {error && (
+                  <div className="flex items-start gap-2 rounded-xl bg-[#e50914]/15 border border-[#e50914]/35 p-3 text-xs text-white">
+                    <AlertCircle className="h-4 w-4 text-[#e50914] shrink-0 mt-0.5" />
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full h-12 flex items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] disabled:opacity-50 text-white text-sm font-bold transition active:scale-[0.98]"
+                >
+                  {busy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Radio className="h-4 w-4" />
+                  )}
+                  <span>Lanse Defi Piblik (5:00)</span>
+                </button>
+              </form>
+            )}
+          </div>
         )}
       </motion.div>
     </div>

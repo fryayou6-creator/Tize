@@ -887,7 +887,7 @@ export async function fetchActivePublicChallenges(
     .gt('expires_at', nowIso)
     .neq('host_id', excludeUserId)
     .order('created_at', { ascending: false })
-    .limit(10);
+    .limit(25);
 
   if (error) {
     const lower = (error.message || '').toLowerCase();
@@ -910,6 +910,45 @@ export async function fetchActivePublicChallenges(
         r.host_id !== excludeUserId &&
         (!r.expires_at || new Date(r.expires_at).getTime() > Date.now())
     );
+}
+
+export async function fetchMyActivePublicChallenge(
+  userId: string
+): Promise<SupabaseRoom | null> {
+  if (!supabase || !userId) return null;
+
+  const nowIso = new Date().toISOString();
+  const { data, error } = await supabase
+    .from('rooms')
+    .select('*')
+    .eq('host_id', userId)
+    .eq('is_public', true)
+    .in('status', ['waiting', 'pending_host'])
+    .gt('expires_at', nowIso)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    const lower = (error.message || '').toLowerCase();
+    if (lower.includes('is_public') || lower.includes('expires_at')) {
+      return null;
+    }
+    console.warn('[Tizè fetchMyActivePublicChallenge] Erè:', error.message);
+    return null;
+  }
+
+  if (!data) return null;
+  const normalized = normalizeRoomRow(data as Record<string, unknown>);
+  if (
+    normalized.is_public !== true ||
+    normalized.host_id !== userId ||
+    (normalized.status !== 'waiting' && normalized.status !== 'pending_host') ||
+    (normalized.expires_at && new Date(normalized.expires_at).getTime() <= Date.now())
+  ) {
+    return null;
+  }
+  return normalized;
 }
 
 export async function checkPublicRoomAvailabilityById(
