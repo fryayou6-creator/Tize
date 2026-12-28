@@ -105,11 +105,11 @@ alter table public.rooms add column if not exists turn_started_at timestamptz de
 alter table public.rooms add column if not exists is_public boolean not null default false;
 alter table public.rooms add column if not exists expires_at timestamptz;
 
--- Pèmèt status 'cancelled' ak 'expired' pou Defi Piblik (5 minit)
+-- Pèmèt status 'pending_host', 'cancelled' ak 'expired' pou Defi Piblik (5 minit + konfimasyon kreyatè)
 alter table public.rooms drop constraint if exists rooms_status_check;
 alter table public.rooms
   add constraint rooms_status_check
-  check (status in ('waiting', 'playing', 'finished', 'cancelled', 'expired'));
+  check (status in ('waiting', 'pending_host', 'playing', 'finished', 'cancelled', 'expired'));
 
 -- Ranpli pot/frè/peman/winner_username/finished_at pou ansyen chanm ki pa t gen kolòn sa yo
 update public.rooms
@@ -381,7 +381,7 @@ begin
   if v_room.status = 'cancelled' then
     return jsonb_build_object(
       'ok', false,
-      'error', 'Kreyatè a deja anile defi sa a.'
+      'error', 'Defi sa a envalid oswa li deja anile.'
     );
   end if;
 
@@ -392,14 +392,24 @@ begin
     end if;
     return jsonb_build_object(
       'ok', false,
-      'error', 'Defi piblik sa a deja ekspire (5 minit yo fini).'
+      'error', 'Defi sa a envalid oswa li deja anile.'
+    );
+  end if;
+
+  if v_room.status = 'pending_host' then
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Defi sa a envalid oswa gen yon lòt jwè ki deja ap tann konfimasyon.'
     );
   end if;
 
   if v_room.status <> 'waiting' then
     return jsonb_build_object(
       'ok', false,
-      'error', 'Pati nan chanm sa a deja kòmanse oswa fini.'
+      'error', case
+        when v_room.is_public = true then 'Defi sa a envalid oswa li deja anile.'
+        else 'Pati nan chanm sa a deja kòmanse oswa fini.'
+      end
     );
   end if;
 
@@ -432,13 +442,16 @@ begin
   where id = v_uid
   returning balance into v_new_balance;
 
+  -- Defi Piblik (is_public = true) ale nan 'pending_host' pou kreyatè a konfime anvan match la demare.
+  -- Chanm prive ant zanmi (is_public = false) rete an 'playing' dirèkteman.
   update public.rooms
   set guest_id = v_uid,
       guest_username = coalesce(v_profile.username, 'Wouj'),
       pot = v_pot,
       fee = v_fee,
       winner_payout = v_payout,
-      status = 'playing',
+      payout = v_payout,
+      status = case when v_room.is_public = true then 'pending_host' else 'playing' end,
       current_turn = 1,
       turn_started_at = now(),
       updated_at = now()
@@ -448,7 +461,7 @@ begin
   returning * into v_room;
 
   if not found then
-    raise exception 'Chanm sa a deja okipe oswa fèmen.';
+    raise exception 'Defi sa a envalid oswa li deja anile.';
   end if;
 
   return jsonb_build_object(
@@ -496,8 +509,8 @@ begin
     raise exception 'Chanm nan pa egziste.';
   end if;
 
-  if v_room.host_id is distinct from v_uid then
-    raise exception 'Sèlman moun ki kreye chanm nan ki ka anile li.';
+  if v_room.host_id is distinct from v_uid and v_room.guest_id is distinct from v_uid then
+    raise exception 'Ou pa gen otorizasyon pou anile chanm sa a.';
   end if;
 
   if v_room.status in ('finished', 'cancelled', 'expired') then
@@ -509,42 +522,228 @@ begin
     );
   end if;
 
-  if v_room.status <> 'waiting' or v_room.guest_id is not null then
-    raise exception 'Ou pa ka anile chanm sa a paske yon advèsè deja antre.';
-  end if;
+  if v_room.status = 'waiting' and v_room.host_id = v_uid and v_room.guest_id is null then
+    update public.rooms
+    set status = v_target_status,
+        winner_id = null,
+        updated_at = now()
+    where id = p_room_id
+      and status = 'waiting'
+      and guest_id is null;
 
-  update public.rooms
-  set status = v_target_status,
-      winner_id = null,
-      updated_at = now()
-  where id = p_room_id
-    and status = 'waiting'
-    and guest_id is null;
+    if not found then
+      select balance into v_new_balance from public.profiles where id = v_uid;
+      return jsonb_build_object(
+        'status', 'already_cancelled',
+        'refunded', 0,
+        'new_balance', v_new_balance
+      );
+    end if;
 
-  if not found then
-    select balance into v_new_balance from public.profiles where id = v_uid;
+    update public.profiles
+    set balance = balance + v_room.stake
+    where id = v_uid
+    returning balance into v_new_balance;
+
     return jsonb_build_object(
-      'status', 'already_cancelled',
-      'refunded', 0,
+      'status', v_target_status,
+      'refunded', v_room.stake,
       'new_balance', v_new_balance
     );
   end if;
 
-  update public.profiles
-  set balance = balance + v_room.stake
-  where id = v_uid
-  returning balance into v_new_balance;
+  if v_room.status = 'pending_host' then
+    update public.rooms
+    set status = 'cancelled',
+        winner_id = null,
+        updated_at = now()
+    where id = p_room_id
+      and status = 'pending_host';
 
-  return jsonb_build_object(
-    'status', v_target_status,
-    'refunded', v_room.stake,
-    'new_balance', v_new_balance
-  );
+    if not found then
+      select balance into v_new_balance from public.profiles where id = v_uid;
+      return jsonb_build_object(
+        'status', 'already_cancelled',
+        'refunded', 0,
+        'new_balance', v_new_balance
+      );
+    end if;
+
+    update public.profiles
+    set balance = balance + v_room.stake
+    where id = v_room.host_id;
+
+    if v_room.guest_id is not null and v_room.guest_id <> v_room.host_id then
+      update public.profiles
+      set balance = balance + v_room.stake
+      where id = v_room.guest_id;
+    end if;
+
+    select balance into v_new_balance from public.profiles where id = v_uid;
+    return jsonb_build_object(
+      'status', 'cancelled',
+      'refunded', v_room.stake,
+      'new_balance', v_new_balance
+    );
+  end if;
+
+  raise exception 'Ou pa ka anile chanm sa a paske match la deja kòmanse.';
 end;
 $$;
 
 revoke execute on function public.cancel_waiting_room(uuid, text) from public, anon;
 grant execute on function public.cancel_waiting_room(uuid, text) to authenticated;
+
+-- 6b. RPC: respond_to_challenge(p_room_id, p_accept)
+-- Pou Defi Piblik (status = 'pending_host'):
+--   - p_accept = true (kreyatè sèlman): mete status = 'playing' pou demare match la sou tou de ekran yo.
+--   - p_accept = false (kreyatè oswa 2èm jwè): mete status = 'cancelled' epi ranbouse miz tou de jwè yo yon sèl fwa.
+create or replace function public.respond_to_challenge(
+  p_room_id uuid,
+  p_accept boolean
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_room public.rooms%rowtype;
+  v_new_balance integer;
+begin
+  if v_uid is null then
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Ou dwe konekte pou reponn defi sa a.'
+    );
+  end if;
+
+  select * into v_room
+  from public.rooms
+  where id = p_room_id
+  for update;
+
+  if not found then
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Chanm nan pa egziste.'
+    );
+  end if;
+
+  if v_uid is distinct from v_room.host_id and v_uid is distinct from v_room.guest_id then
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Ou pa gen otorizasyon pou reponn defi sa a.'
+    );
+  end if;
+
+  if v_room.status = 'playing' and coalesce(p_accept, false) = true then
+    select balance into v_new_balance from public.profiles where id = v_uid;
+    return jsonb_build_object(
+      'ok', true,
+      'status', 'playing',
+      'room', to_jsonb(v_room),
+      'new_balance', v_new_balance
+    );
+  end if;
+
+  if v_room.status in ('cancelled', 'expired') then
+    select balance into v_new_balance from public.profiles where id = v_uid;
+    if coalesce(p_accept, false) = true then
+      return jsonb_build_object(
+        'ok', false,
+        'error', 'Defi sa a envalid oswa li deja anile.'
+      );
+    end if;
+    return jsonb_build_object(
+      'ok', true,
+      'status', v_room.status,
+      'room', to_jsonb(v_room),
+      'new_balance', v_new_balance
+    );
+  end if;
+
+  if v_room.status <> 'pending_host' then
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Defi sa a pa an atant konfimasyon ankò.'
+    );
+  end if;
+
+  if coalesce(p_accept, false) = true then
+    if v_uid is distinct from v_room.host_id then
+      return jsonb_build_object(
+        'ok', false,
+        'error', 'Sèlman kreyatè defi a ki ka konfime pou match la kòmanse.'
+      );
+    end if;
+
+    if v_room.guest_id is null or v_room.guest_id = v_room.host_id then
+      return jsonb_build_object(
+        'ok', false,
+        'error', 'Pa gen okenn advèsè ki an atant nan defi sa a.'
+      );
+    end if;
+
+    update public.rooms
+    set status = 'playing',
+        current_turn = 1,
+        turn_started_at = now(),
+        updated_at = now()
+    where id = p_room_id
+      and status = 'pending_host'
+      and guest_id is not null
+    returning * into v_room;
+
+    select balance into v_new_balance from public.profiles where id = v_uid;
+    return jsonb_build_object(
+      'ok', true,
+      'status', 'playing',
+      'room', to_jsonb(v_room),
+      'new_balance', v_new_balance
+    );
+  else
+    update public.rooms
+    set status = 'cancelled',
+        winner_id = null,
+        updated_at = now()
+    where id = p_room_id
+      and status = 'pending_host'
+    returning * into v_room;
+
+    if not found then
+      select balance into v_new_balance from public.profiles where id = v_uid;
+      return jsonb_build_object(
+        'ok', false,
+        'error', 'Defi sa a pa ka anile ankò.'
+      );
+    end if;
+
+    update public.profiles
+    set balance = balance + v_room.stake
+    where id = v_room.host_id;
+
+    if v_room.guest_id is not null and v_room.guest_id <> v_room.host_id then
+      update public.profiles
+      set balance = balance + v_room.stake
+      where id = v_room.guest_id;
+    end if;
+
+    select balance into v_new_balance from public.profiles where id = v_uid;
+    return jsonb_build_object(
+      'ok', true,
+      'status', 'cancelled',
+      'refunded', v_room.stake,
+      'room', to_jsonb(v_room),
+      'new_balance', v_new_balance
+    );
+  end if;
+end;
+$$;
+
+revoke execute on function public.respond_to_challenge(uuid, boolean) from public, anon;
+grant execute on function public.respond_to_challenge(uuid, boolean) to authenticated;
 
 -- 7. RPC: settle_room(p_room_id, p_winner_id, p_winner_username)
 -- Regle yon chanm anliy yon sèl fwa sèlman (100% atomik & idempotent):

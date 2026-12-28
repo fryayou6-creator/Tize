@@ -131,16 +131,15 @@ export default function PublicChallengeModal({
               {activeRoom ? 'Defi Piblik An Atant' : 'Jwenn yon Jwè pou Defye'}
             </h2>
           </div>
-          {!activeRoom && (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Fèmen"
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-[#a1a1aa] hover:text-white hover:bg-white/10 transition"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={activeRoom ? () => void onCancelPublicChallenge() : onClose}
+            aria-label={activeRoom ? 'Anile epi fèmen' : 'Fèmen'}
+            className="flex h-10 w-10 items-center justify-center rounded-lg text-[#a1a1aa] hover:text-white hover:bg-white/10 disabled:opacity-50 transition"
+          >
+            <X className="h-5 w-5" />
+          </button>
         </div>
 
         {!isSupabaseConfigured ? (

@@ -2,20 +2,26 @@
 
 import React from 'react';
 import { motion } from 'motion/react';
-import { Play } from 'lucide-react';
+import { AlertCircle, Loader2, Play, X } from 'lucide-react';
 import { formatHTG, PlayerBadgeInfo, SupabaseRoom } from '@/lib/types';
 import PlayerAvatar from './PlayerAvatar';
 
 interface ChallengeJoinedModalProps {
   room: SupabaseRoom;
   opponentProfile?: PlayerBadgeInfo | null;
-  onPlayNow: () => void;
+  busy?: boolean;
+  error?: string;
+  onAccept: () => void;
+  onCancel: () => void;
 }
 
 export default function ChallengeJoinedModal({
   room,
   opponentProfile,
-  onPlayNow,
+  busy = false,
+  error,
+  onAccept,
+  onCancel,
 }: ChallengeJoinedModalProps) {
   const opponentName =
     opponentProfile?.username || room.guest_username || 'Advèsè';
@@ -44,13 +50,13 @@ export default function ChallengeJoinedModal({
 
         <div className="space-y-2">
           <p className="text-xs font-bold uppercase tracking-wide text-emerald-400">
-            Advèsè Jwenn!
+            Defi Piblik · Konfimasyon
           </p>
           <h2
             id="challenge-joined-title"
             className="font-display text-lg font-extrabold text-white leading-snug"
           >
-            Gen yon moun ki antre nan chanm ou an ({opponentName}). Jwe?
+            {opponentName} antre nan defi ou a. Èske ou vle jwe?
           </h2>
           <p className="text-xs text-[#a1a1aa]">
             Miz: <span className="font-mono font-bold text-white">{formatHTG(room.stake)}</span>
@@ -62,14 +68,41 @@ export default function ChallengeJoinedModal({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onPlayNow}
-          className="w-full h-12 flex items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] text-white text-sm font-bold transition active:scale-[0.98]"
-        >
-          <Play className="h-4 w-4 fill-current" />
-          <span>Jwe</span>
-        </button>
+        {error && (
+          <div className="flex items-start gap-2 rounded-xl bg-[#e50914]/15 border border-[#e50914]/40 p-3 text-xs text-white text-left">
+            <AlertCircle className="h-4 w-4 text-[#e50914] shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onCancel}
+            className="h-12 flex items-center justify-center gap-1.5 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/15 text-white text-sm font-semibold disabled:opacity-50 transition"
+          >
+            {busy ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <X className="h-4 w-4" />
+            )}
+            <span>Anile</span>
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onAccept}
+            className="h-12 flex items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] disabled:opacity-50 text-white text-sm font-bold transition active:scale-[0.98]"
+          >
+            {busy ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Play className="h-4 w-4 fill-current" />
+            )}
+            <span>Jwe</span>
+          </button>
+        </div>
       </motion.div>
     </div>
   );

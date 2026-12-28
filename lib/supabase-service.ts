@@ -504,7 +504,14 @@ function normalizeRoomRow(row: Record<string, unknown>): SupabaseRoom {
     }));
 
   const statusVal = String(row.status || 'waiting');
-  const status: 'waiting' | 'playing' | 'finished' | 'cancelled' | 'expired' =
+  const status:
+    | 'waiting'
+    | 'pending_host'
+    | 'playing'
+    | 'finished'
+    | 'cancelled'
+    | 'expired' =
+    statusVal === 'pending_host' ||
     statusVal === 'playing' ||
     statusVal === 'finished' ||
     statusVal === 'cancelled' ||
@@ -810,6 +817,57 @@ export async function cancelSupabaseRoom(
       : null;
 
   return { ok: true, newBalance };
+}
+
+export async function respondToPublicChallenge(
+  roomId: string,
+  accept: boolean
+): Promise<{
+  ok: boolean;
+  room?: SupabaseRoom | null;
+  newBalance?: number | null;
+  status?: string;
+  error?: string;
+}> {
+  if (!supabase) return { ok: false, error: SUPABASE_MISSING_CONFIG_MSG };
+
+  const { data, error } = await supabase.rpc('respond_to_challenge', {
+    p_room_id: roomId,
+    p_accept: accept,
+  });
+
+  if (error) {
+    console.error('[Tizè respond_to_challenge] Erè RPC:', error);
+    return {
+      ok: false,
+      error: formatRoomRpcError(
+        error,
+        'respond_to_challenge',
+        error.message || 'Nou pa rive reponn defi piblik la.'
+      ),
+    };
+  }
+
+  if (data && typeof data === 'object') {
+    const rec = data as Record<string, unknown>;
+    if (rec.ok === false) {
+      const msg =
+        typeof rec.error === 'string' && rec.error.trim().length > 0
+          ? rec.error.trim()
+          : 'Nou pa rive reponn defi piblik la.';
+      return { ok: false, error: msg };
+    }
+
+    const parsed = parseRoomRpcResponse(data);
+    return {
+      ok: true,
+      room: parsed.room,
+      newBalance: parsed.newBalance,
+      status: typeof rec.status === 'string' ? rec.status : undefined,
+    };
+  }
+
+  return { ok: true };
 }
 
 export async function fetchActivePublicChallenges(
