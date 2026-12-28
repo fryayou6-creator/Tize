@@ -3,20 +3,18 @@ import { BOARD_SIZE, BotDifficulty, Player } from './types';
 
 const TOTAL_CELLS = BOARD_SIZE * BOARD_SIZE;
 
-// Exact score hierarchy (mirrors tactical Gomoku priorities)
-const SCORE_WIN = 1_000_000_000;
-const SCORE_OPEN_FOUR = 100_000_000;
-const SCORE_DOUBLE_FOUR = 60_000_000;
-const SCORE_FOUR_THREE = 45_000_000;
-const SCORE_DOUBLE_THREE = 18_000_000;
-const SCORE_CLOSED_FOUR = 10_000_000;
-const SCORE_OPEN_THREE = 1_000_000;
-const SCORE_THREE_COMBO = 650_000;
-const SCORE_CLOSED_THREE = 120_000;
-const SCORE_DOUBLE_TWO = 90_000;
-const SCORE_OPEN_TWO = 22_000;
-const SCORE_CLOSED_TWO = 3_200;
-const SCORE_ONE = 240;
+// Exact Pattern Scoring hierarchy matching pro Gomoku priorities
+const SCORE_FIVE = 10_000_000;
+const SCORE_OPEN_FOUR = 100_000;
+const SCORE_FOUR_THREE = 80_000;
+const SCORE_DOUBLE_FOUR = 80_000;
+const SCORE_DOUBLE_OPEN_THREE = 50_000;
+const SCORE_CLOSED_FOUR = 15_000;
+const SCORE_OPEN_THREE = 5_000;
+const SCORE_CLOSED_THREE = 500;
+const SCORE_OPEN_TWO = 120;
+const SCORE_CLOSED_TWO = 20;
+const SCORE_ONE = 5;
 
 // Pattern categories stored in the precomputed 3^8 = 6,561 lookup table
 const CAT_DEAD = 0;
@@ -27,16 +25,26 @@ const CAT_CLOSED_THREE = 4;
 const CAT_OPEN_THREE = 5;
 const CAT_CLOSED_FOUR = 6;
 const CAT_OPEN_FOUR = 7;
-const CAT_WIN = 8;
+const CAT_FIVE = 8;
 
 // Threat bit flags per empty cell
-const FLAG_WIN = 1;
+const FLAG_FIVE = 1;
 const FLAG_OPEN_FOUR = 2;
 const FLAG_DOUBLE_FOUR = 4;
 const FLAG_FOUR_THREE = 8;
-const FLAG_DOUBLE_THREE = 16;
+const FLAG_DOUBLE_OPEN_THREE = 16;
 const FLAG_CLOSED_FOUR = 32;
 const FLAG_OPEN_THREE = 64;
+
+const KILLER_FOUR_MASK = FLAG_OPEN_FOUR | FLAG_DOUBLE_FOUR | FLAG_FOUR_THREE;
+const DANGER_DEF_MASK =
+  FLAG_FIVE |
+  FLAG_OPEN_FOUR |
+  FLAG_DOUBLE_FOUR |
+  FLAG_FOUR_THREE |
+  FLAG_DOUBLE_OPEN_THREE |
+  FLAG_CLOSED_FOUR |
+  FLAG_OPEN_THREE;
 
 const POWERS_OF_3 = [1, 3, 9, 27, 81, 243, 729, 2187] as const;
 
@@ -44,13 +52,13 @@ let tablesInitialized = false;
 const PATTERN_CAT = new Uint8Array(6561);
 const PATTERN_SCORE = new Int32Array(6561);
 
-// Fast 32-bit Zobrist tables (zero BigInt allocations)
+// Fast 32-bit Zobrist hash tables (zero BigInt allocations)
 const ZOBRIST_HI_P1 = new Int32Array(TOTAL_CELLS);
 const ZOBRIST_LO_P1 = new Int32Array(TOTAL_CELLS);
 const ZOBRIST_HI_P2 = new Int32Array(TOTAL_CELLS);
 const ZOBRIST_LO_P2 = new Int32Array(TOTAL_CELLS);
 
-// Fixed-size Transposition Table (131,072 entries, power of 2)
+// Fixed-size Transposition Table (131,072 entries)
 const TT_SIZE = 1 << 17;
 const TT_MASK = TT_SIZE - 1;
 const TT_EMPTY = 0;
@@ -122,20 +130,35 @@ function countImmediateWinSpots(line: number[]): number {
   return wins;
 }
 
+function longestRunOfOnes(line: number[]): number {
+  let best = 0;
+  let run = 0;
+  for (let i = 0; i < 9; i++) {
+    if (line[i] === 1) {
+      run++;
+      if (run > best) best = run;
+    } else {
+      run = 0;
+    }
+  }
+  return best;
+}
+
 /**
- * Classifies a 9-cell centered line [offset -4..+4] with line[4] === 1
- * using exact recursive threat analysis:
- *   - Win: contiguous 5+
- *   - Open Four: >= 2 distinct empty cells complete a 5
- *   - Closed Four: 1 empty cell completes a 5
- *   - Open Three: >= 1 empty cell creates an Open Four
- *   - Closed Three: >= 1 empty cell creates a Closed Four
- *   - Open Two: >= 1 empty cell creates an Open Three
- *   - Closed Two: >= 1 empty cell creates a Closed Three
+ * Classifies a 9-cell centered axis window [offset -4..+4] with line[4] === 1
+ * using exact recursive threat analysis — naturally catches ALL contiguous AND
+ * broken/gapped patterns (`XXX_X`, `XX_XX`, `_X_XX_`, `_XX_X_`, `OX_XX_`, `_X_X_`, etc.):
+ *   - FIVE:          5+ contiguous stones
+ *   - OPEN_FOUR:     >= 2 distinct empty cells complete a 5 (`_XXXX_`)
+ *   - CLOSED_FOUR:   1 empty cell completes a 5 (`OXXXX_`, `_XXXXO`, `XXX_X`, `XX_XX`)
+ *   - OPEN_THREE:    >= 1 empty cell creates an OPEN_FOUR (`_XXX_`, `_X_XX_`, `_XX_X_`)
+ *   - CLOSED_THREE:  >= 1 empty cell creates a CLOSED_FOUR (`OXXX__`, `OX_XX_`, ...)
+ *   - OPEN_TWO:      >= 1 empty cell creates an OPEN_THREE (`__XX__`, `_X_X_`, ...)
+ *   - CLOSED_TWO:    >= 1 empty cell creates a CLOSED_THREE
  */
 function classifyLine(line: number[]): { cat: number; score: number } {
   if (hasFiveInWindow(line)) {
-    return { cat: CAT_WIN, score: SCORE_WIN };
+    return { cat: CAT_FIVE, score: SCORE_FIVE };
   }
 
   if (maxPossibleSpan(line) < 5) {
@@ -147,20 +170,11 @@ function classifyLine(line: number[]): { cat: number; score: number } {
     return { cat: CAT_OPEN_FOUR, score: SCORE_OPEN_FOUR };
   }
   if (winSpots === 1) {
-    // Reward contiguous 4 slightly higher than gapped 4 for crisp ordering
-    let maxRun = 0;
-    let run = 0;
-    for (let i = 0; i < 9; i++) {
-      if (line[i] === 1) {
-        run++;
-        if (run > maxRun) maxRun = run;
-      } else {
-        run = 0;
-      }
-    }
+    const run = longestRunOfOnes(line);
+    // Slight tie-breaker preferring solid 4 (`OXXXX_`) over gapped 4 (`XXX_X`, `XX_XX`)
     return {
       cat: CAT_CLOSED_FOUR,
-      score: maxRun === 4 ? SCORE_CLOSED_FOUR : SCORE_CLOSED_FOUR - 250_000,
+      score: run >= 4 ? SCORE_CLOSED_FOUR : SCORE_CLOSED_FOUR - 200,
     };
   }
 
@@ -176,42 +190,23 @@ function classifyLine(line: number[]): { cat: number; score: number } {
   }
 
   if (createsOpenFour >= 1) {
-    let maxRun = 0;
-    let run = 0;
-    for (let i = 0; i < 9; i++) {
-      if (line[i] === 1) {
-        run++;
-        if (run > maxRun) maxRun = run;
-      } else {
-        run = 0;
-      }
-    }
-    // Contiguous _XXX_ slightly preferred over gapped _X_XX_, bonus if >= 2 open-4 spots
-    const bonus = (maxRun === 3 ? 45_000 : 0) + Math.min(createsOpenFour, 2) * 20_000;
+    const run = longestRunOfOnes(line);
+    // Solid _XXX_ slightly preferred over gapped _X_XX_ / _XX_X_
+    const bonus = (run >= 3 ? 120 : 0) + Math.min(createsOpenFour, 2) * 60;
     return { cat: CAT_OPEN_THREE, score: SCORE_OPEN_THREE + bonus };
   }
 
   if (createsClosedFour >= 1) {
     return {
       cat: CAT_CLOSED_THREE,
-      score: SCORE_CLOSED_THREE + Math.min(createsClosedFour, 3) * 8_000,
+      score: SCORE_CLOSED_THREE + Math.min(createsClosedFour, 3) * 25,
     };
   }
 
-  // Look one step deeper to distinguish true Open Two from Closed Two
   let createsOpenThree = 0;
   let createsClosedThree = 0;
   for (let i = 0; i < 9; i++) {
     if (line[i] !== 0) continue;
-    // Skip dead far cells to keep table init fast
-    if (
-      (i > 0 && line[i - 1] !== 1) &&
-      (i < 8 && line[i + 1] !== 1) &&
-      (i > 1 && line[i - 2] !== 1) &&
-      (i < 7 && line[i + 2] !== 1)
-    ) {
-      continue;
-    }
     line[i] = 1;
     let madeO4 = false;
     let madeC4 = false;
@@ -236,14 +231,14 @@ function classifyLine(line: number[]): { cat: number; score: number } {
   if (createsOpenThree >= 1) {
     return {
       cat: CAT_OPEN_TWO,
-      score: SCORE_OPEN_TWO + Math.min(createsOpenThree, 3) * 3_500,
+      score: SCORE_OPEN_TWO + Math.min(createsOpenThree, 3) * 15,
     };
   }
 
   if (createsClosedThree >= 1) {
     return {
       cat: CAT_CLOSED_TWO,
-      score: SCORE_CLOSED_TWO + Math.min(createsClosedThree, 3) * 450,
+      score: SCORE_CLOSED_TWO + Math.min(createsClosedThree, 3) * 5,
     };
   }
 
@@ -286,7 +281,7 @@ function encodePointAxis(
   for (let step = -4; step <= -1; step++) {
     const r = row + dr * step;
     const c = col + dc * step;
-    let val = 2;
+    let val = 2; // board edge acts like opponent blocker
     if (r >= 0 && r < BOARD_SIZE && c >= 0 && c < BOARD_SIZE) {
       const cell = board[r * BOARD_SIZE + c];
       val = cell === 0 ? 0 : cell === player ? 1 : 2;
@@ -308,6 +303,10 @@ function encodePointAxis(
   return code;
 }
 
+/**
+ * Evaluates a single empty cell (row, col) if `player` were to place a stone there,
+ * summing all 4 axes and applying exact fork/multi-threat bonuses + center bonus (1..15).
+ */
 function evaluateCellExact(
   board: Int8Array,
   row: number,
@@ -327,8 +326,8 @@ function evaluateCellExact(
     const cat = PATTERN_CAT[code];
     score += PATTERN_SCORE[code];
 
-    if (cat === CAT_WIN) {
-      flags |= FLAG_WIN;
+    if (cat === CAT_FIVE) {
+      flags |= FLAG_FIVE;
     } else if (cat === CAT_OPEN_FOUR) {
       flags |= FLAG_OPEN_FOUR;
       fours++;
@@ -345,7 +344,7 @@ function evaluateCellExact(
     }
   }
 
-  // Fork / multi-threat synergies (absolute top priority after Win / Open Four)
+  // Exact Fork / Combo bonuses
   if (fours >= 2) {
     flags |= FLAG_DOUBLE_FOUR;
     score += SCORE_DOUBLE_FOUR;
@@ -353,29 +352,26 @@ function evaluateCellExact(
     flags |= FLAG_FOUR_THREE;
     score += SCORE_FOUR_THREE;
   } else if (openThrees >= 2) {
-    flags |= FLAG_DOUBLE_THREE;
-    score += SCORE_DOUBLE_THREE;
+    flags |= FLAG_DOUBLE_OPEN_THREE;
+    score += SCORE_DOUBLE_OPEN_THREE;
   } else if (openThrees >= 1 && closedThrees >= 1) {
-    score += SCORE_THREE_COMBO;
+    score += 2_200;
   } else if (openThrees >= 1 && openTwos >= 1) {
-    score += 180_000;
+    score += 900;
   } else if (openTwos >= 2) {
-    score += SCORE_DOUBLE_TWO;
+    score += 360;
   } else if (openTwos >= 1 && closedThrees >= 1) {
-    score += 55_000;
+    score += 180;
   }
 
-  // Subtle positional bias toward center of the 50×50 board
+  // Center positional bonus: +1 to +15 points (closer to center = higher bonus)
   const dist = Math.abs(row - 24.5) + Math.abs(col - 24.5);
-  score += Math.max(0, 120 - dist * 2);
+  const centerBonus = Math.max(1, Math.round(15 - dist * 0.35));
+  score += centerBonus;
 
   return { score, flags };
 }
 
-/**
- * Incremental board state that keeps neighbor counts, Zobrist hash, bounding box,
- * and per-cell attack scores/flags cached for ultra-fast Alpha-Beta & VCF on 50×50.
- */
 interface SearchState {
   board: Int8Array;
   neighbors: Uint8Array;
@@ -482,7 +478,6 @@ function createSearchState(sourceBoard: Int8Array): SearchState {
 
 function updateScoresAround(state: SearchState, row: number, col: number) {
   const { board, neighbors, scores1, scores2, flags1, flags2 } = state;
-  // Refresh empty cells within distance 4 along all 4 axes around (row, col)
   for (let d = 0; d < 4; d++) {
     const [dr, dc] = DIRECTIONS[d];
     for (let step = -4; step <= 4; step++) {
@@ -559,7 +554,6 @@ function makeMove(state: SearchState, idx: number, player: Player): UndoInfo {
       const nIdx = nOff + nc;
       const prevN = state.neighbors[nIdx];
       state.neighbors[nIdx] = prevN + 1;
-      // Newly entered radius-2 cells need initial evaluation
       if (prevN === 0 && state.board[nIdx] === 0) {
         const e1 = evaluateCellExact(state.board, nr, nc, 1);
         const e2 = evaluateCellExact(state.board, nr, nc, 2);
@@ -624,12 +618,17 @@ function unmakeMove(state: SearchState, idx: number, player: Player, undo: UndoI
 interface ScoredCandidate {
   idx: number;
   orderScore: number;
+  atkScore: number;
+  defScore: number;
   atkFlags: number;
   defFlags: number;
 }
 
-const KILLER_MASK = FLAG_OPEN_FOUR | FLAG_DOUBLE_FOUR | FLAG_FOUR_THREE;
-
+/**
+ * Generates and orders candidate moves within radius 2 of existing stones.
+ * Applies strict 1.2x defense multiplier whenever an opponent cell is dangerous
+ * (OPEN_THREE, DOUBLE_OPEN_THREE, CLOSED_FOUR, FOUR_THREE, DOUBLE_FOUR, OPEN_FOUR, FIVE).
+ */
 function generateOrderedMoves(
   state: SearchState,
   player: Player,
@@ -659,27 +658,29 @@ function generateOrderedMoves(
 
       const mf = myFlags[idx];
       const of = oppFlags[idx];
+      const ms = myScores[idx];
+      const os = oppScores[idx];
 
-      if ((mf & FLAG_WIN) !== 0) {
-        immediateWin = idx;
-      }
-      if ((of & FLAG_WIN) !== 0) {
-        oppWin = idx;
-      }
+      if ((mf & FLAG_FIVE) !== 0) immediateWin = idx;
+      if ((of & FLAG_FIVE) !== 0) oppWin = idx;
 
-      let order = myScores[idx] * 1.1 + oppScores[idx] * defenseWeight;
+      // Apply 1.2x defense weight especially on dangerous opponent threats
+      const effDefMult = (of & DANGER_DEF_MASK) !== 0 ? defenseWeight : Math.min(1.05, defenseWeight);
+      let order = ms + os * effDefMult;
 
-      if (idx === ttMoveIdx) order += 2_000_000_000;
-      if ((mf & FLAG_WIN) !== 0) order += 1_500_000_000;
-      else if ((of & FLAG_WIN) !== 0) order += 1_200_000_000;
-      else if ((mf & KILLER_MASK) !== 0) order += 320_000_000;
-      else if ((of & KILLER_MASK) !== 0) order += 240_000_000;
-      else if ((mf & FLAG_DOUBLE_THREE) !== 0) order += 85_000_000;
-      else if ((of & FLAG_DOUBLE_THREE) !== 0) order += 68_000_000;
+      if (idx === ttMoveIdx) order += 40_000_000;
+      if ((mf & FLAG_FIVE) !== 0) order += 25_000_000;
+      else if ((of & FLAG_FIVE) !== 0) order += 20_000_000;
+      else if ((mf & KILLER_FOUR_MASK) !== 0) order += 2_000_000;
+      else if ((of & KILLER_FOUR_MASK) !== 0) order += 1_500_000;
+      else if ((mf & FLAG_DOUBLE_OPEN_THREE) !== 0) order += 600_000;
+      else if ((of & FLAG_DOUBLE_OPEN_THREE) !== 0) order += 520_000;
 
       list.push({
         idx,
         orderScore: order,
+        atkScore: ms,
+        defScore: os,
         atkFlags: mf,
         defFlags: of,
       });
@@ -694,7 +695,45 @@ function generateOrderedMoves(
   };
 }
 
-function findFlagCell(
+function findBestFlagCell(
+  state: SearchState,
+  player: Player,
+  opponent: Player,
+  flagMask: number,
+  preferDefense = false
+): number {
+  const targetFlags = player === 1 ? state.flags1 : state.flags2;
+  const targetScores = player === 1 ? state.scores1 : state.scores2;
+  const otherScores = opponent === 1 ? state.scores1 : state.scores2;
+
+  const r0 = Math.max(0, state.minR - 2);
+  const r1 = Math.min(BOARD_SIZE - 1, state.maxR + 2);
+  const c0 = Math.max(0, state.minC - 2);
+  const c1 = Math.min(BOARD_SIZE - 1, state.maxC + 2);
+
+  let bestIdx = -1;
+  let bestScore = -Infinity;
+
+  for (let r = r0; r <= r1; r++) {
+    const off = r * BOARD_SIZE;
+    for (let c = c0; c <= c1; c++) {
+      const idx = off + c;
+      if (state.board[idx] !== 0 || state.neighbors[idx] === 0) continue;
+      if ((targetFlags[idx] & flagMask) === 0) continue;
+
+      const combined = preferDefense
+        ? targetScores[idx] * 1.2 + otherScores[idx]
+        : targetScores[idx] + otherScores[idx] * 0.6;
+      if (combined > bestScore) {
+        bestScore = combined;
+        bestIdx = idx;
+      }
+    }
+  }
+  return bestIdx;
+}
+
+function findAnyFlagCell(
   state: SearchState,
   player: Player,
   flagMask: number
@@ -709,7 +748,11 @@ function findFlagCell(
     const off = r * BOARD_SIZE;
     for (let c = c0; c <= c1; c++) {
       const idx = off + c;
-      if (state.board[idx] === 0 && state.neighbors[idx] > 0 && (flags[idx] & flagMask) !== 0) {
+      if (
+        state.board[idx] === 0 &&
+        state.neighbors[idx] > 0 &&
+        (flags[idx] & flagMask) !== 0
+      ) {
         return idx;
       }
     }
@@ -718,10 +761,15 @@ function findFlagCell(
 }
 
 /**
- * Evaluates the current board from `playerToMove`'s perspective using cached
- * threat/score tables in the active radius-2 zone (zero re-scanning of lines).
+ * Static board evaluation from `playerToMove`'s perspective.
+ * Enforces strong 1.2x defense priority on dangerous opponent threats
+ * (OPEN_THREE, DOUBLE_OPEN_THREE, CLOSED_FOUR, OPEN_FOUR, FOUR_THREE, DOUBLE_FOUR).
  */
-function evaluateStatic(state: SearchState, playerToMove: Player): number {
+function evaluateStatic(
+  state: SearchState,
+  playerToMove: Player,
+  defenseWeight: number
+): number {
   const myScores = playerToMove === 1 ? state.scores1 : state.scores2;
   const oppScores = playerToMove === 1 ? state.scores2 : state.scores1;
   const myFlags = playerToMove === 1 ? state.flags1 : state.flags2;
@@ -757,8 +805,8 @@ function evaluateStatic(state: SearchState, playerToMove: Player): number {
       const mf = myFlags[idx];
       const of = oppFlags[idx];
 
-      if ((mf & FLAG_WIN) !== 0) return SCORE_WIN - 10;
-      if ((of & FLAG_WIN) !== 0) return -(SCORE_WIN - 50);
+      if ((mf & FLAG_FIVE) !== 0) return SCORE_FIVE - 10;
+      if ((of & FLAG_FIVE) !== 0) return -(SCORE_FIVE - 50);
 
       const ms = myScores[idx];
       const os = oppScores[idx];
@@ -769,7 +817,7 @@ function evaluateStatic(state: SearchState, playerToMove: Player): number {
       } else if (ms > mySecond) {
         mySecond = ms;
       }
-      if (ms > 15_000) mySum += ms;
+      if (ms >= SCORE_CLOSED_THREE) mySum += ms;
 
       if (os > oppBest) {
         oppSecond = oppBest;
@@ -777,45 +825,53 @@ function evaluateStatic(state: SearchState, playerToMove: Player): number {
       } else if (os > oppSecond) {
         oppSecond = os;
       }
-      if (os > 15_000) oppSum += os;
+      if (os >= SCORE_CLOSED_THREE) oppSum += os;
 
-      if ((mf & KILLER_MASK) !== 0) myKiller = true;
-      if ((mf & FLAG_DOUBLE_THREE) !== 0) myDoubleThree = true;
+      if ((mf & KILLER_FOUR_MASK) !== 0) myKiller = true;
+      if ((mf & FLAG_DOUBLE_OPEN_THREE) !== 0) myDoubleThree = true;
       if ((mf & FLAG_OPEN_THREE) !== 0) myOpenThrees++;
       if ((mf & FLAG_CLOSED_FOUR) !== 0) myClosedFours++;
 
-      if ((of & KILLER_MASK) !== 0) oppKiller = true;
-      if ((of & FLAG_DOUBLE_THREE) !== 0) oppDoubleThree = true;
+      if ((of & KILLER_FOUR_MASK) !== 0) oppKiller = true;
+      if ((of & FLAG_DOUBLE_OPEN_THREE) !== 0) oppDoubleThree = true;
       if ((of & FLAG_OPEN_THREE) !== 0) oppOpenThrees++;
       if ((of & FLAG_CLOSED_FOUR) !== 0) oppClosedFours++;
     }
   }
 
-  // Because `playerToMove` has the initiative right now:
-  if (myKiller) return SCORE_OPEN_FOUR * 2 + myBest * 0.1;
-  if (oppKiller && myClosedFours === 0) return -(SCORE_OPEN_FOUR * 1.85 + oppBest * 0.1);
-  if (myDoubleThree && oppClosedFours === 0) return SCORE_DOUBLE_THREE * 1.6 + myBest * 0.1;
-  if (oppDoubleThree && myClosedFours === 0 && myOpenThrees === 0) {
-    return -(SCORE_DOUBLE_THREE * 1.4 + oppBest * 0.1);
+  // Initiative & forced-threat evaluation
+  if (myKiller) return SCORE_OPEN_FOUR * 6 + myBest;
+  if (oppKiller && myClosedFours === 0) {
+    return -(SCORE_OPEN_FOUR * 5.8 * defenseWeight + oppBest);
+  }
+  if (myDoubleThree && oppClosedFours === 0 && oppOpenThrees === 0) {
+    return SCORE_DOUBLE_OPEN_THREE * 4.5 + myBest;
+  }
+  if (oppDoubleThree && myClosedFours === 0) {
+    return -(SCORE_DOUBLE_OPEN_THREE * 4.2 * defenseWeight + oppBest);
   }
 
-  return (
-    myBest * 1.15 +
+  const atkVal =
+    myBest * 1.0 +
     mySecond * 0.35 +
-    mySum * 0.08 +
-    myOpenThrees * 240_000 +
-    myClosedFours * 160_000 -
-    (oppBest * 1.25 +
-      oppSecond * 0.38 +
-      oppSum * 0.09 +
-      oppOpenThrees * 265_000 +
-      oppClosedFours * 175_000)
-  );
+    mySum * 0.1 +
+    myOpenThrees * 2_400 +
+    myClosedFours * 1_600;
+
+  const defVal =
+    oppBest * defenseWeight +
+    oppSecond * 0.4 * defenseWeight +
+    oppSum * 0.11 * defenseWeight +
+    oppOpenThrees * 2_800 * defenseWeight +
+    oppClosedFours * 1_900 * defenseWeight;
+
+  return atkVal - defVal;
 }
 
 /**
- * Victory by Continuous Four (VCF) search using incremental cached threats.
- * Checks if `attacker` can force a win through consecutive 4-in-a-row threats.
+ * Victory by Continuous Four (VCF) search.
+ * Detects whether `attacker` can force an unstoppable win via consecutive
+ * 4-in-a-row threats (`CLOSED_FOUR` -> forced block -> `CLOSED_FOUR` -> ... -> `FIVE`).
  */
 function searchVCF(
   state: SearchState,
@@ -824,23 +880,20 @@ function searchVCF(
   deadline: number,
   nodesRef: { count: number }
 ): number {
-  if (maxDepth <= 0 || (++nodesRef.count & 127) === 0 && Date.now() > deadline) {
-    return -1;
-  }
-  if (Date.now() > deadline) return -1;
+  if (maxDepth <= 0) return -1;
+  if ((++nodesRef.count & 127) === 0 && Date.now() > deadline) return -1;
 
   const defender: Player = attacker === 1 ? 2 : 1;
 
-  const winNow = findFlagCell(state, attacker, FLAG_WIN);
+  const winNow = findAnyFlagCell(state, attacker, FLAG_FIVE);
   if (winNow !== -1) return winNow;
 
-  const oppWin = findFlagCell(state, defender, FLAG_WIN);
+  const oppWin = findAnyFlagCell(state, defender, FLAG_FIVE);
   if (oppWin !== -1) return -1;
 
-  const killer = findFlagCell(state, attacker, KILLER_MASK);
+  const killer = findBestFlagCell(state, attacker, defender, KILLER_FOUR_MASK, false);
   if (killer !== -1) return killer;
 
-  // Gather all forcing closed-four moves for attacker
   const myFlags = attacker === 1 ? state.flags1 : state.flags2;
   const myScores = attacker === 1 ? state.scores1 : state.scores2;
   const r0 = Math.max(0, state.minR - 2);
@@ -853,7 +906,11 @@ function searchVCF(
     const off = r * BOARD_SIZE;
     for (let c = c0; c <= c1; c++) {
       const idx = off + c;
-      if (state.board[idx] === 0 && state.neighbors[idx] > 0 && (myFlags[idx] & FLAG_CLOSED_FOUR) !== 0) {
+      if (
+        state.board[idx] === 0 &&
+        state.neighbors[idx] > 0 &&
+        (myFlags[idx] & FLAG_CLOSED_FOUR) !== 0
+      ) {
         forcing.push({ idx, score: myScores[idx] });
       }
     }
@@ -861,31 +918,32 @@ function searchVCF(
 
   if (forcing.length === 0) return -1;
   forcing.sort((a, b) => b.score - a.score);
-  const limit = forcing.length > 7 ? 7 : forcing.length;
+  const limit = forcing.length > 8 ? 8 : forcing.length;
 
   for (let i = 0; i < limit; i++) {
     if (Date.now() > deadline) return -1;
     const moveIdx = forcing[i].idx;
     const u1 = makeMove(state, moveIdx, attacker);
 
-    // Count attacker's immediate winning cells — if >= 2, it's an unstoppable win!
-    const myWinAfter = findFlagCell(state, attacker, FLAG_WIN);
+    const myWinAfter = findAnyFlagCell(state, attacker, FLAG_FIVE);
     if (myWinAfter === -1) {
       unmakeMove(state, moveIdx, attacker, u1);
       continue;
     }
 
-    // Check if there's a second distinct winning square
+    // Defender MUST block at myWinAfter
     const uBlock = makeMove(state, myWinAfter, defender);
-    const secondWin = findFlagCell(state, attacker, FLAG_WIN);
+
+    // If attacker STILL has another winning cell, it's a double-four forced win!
+    const secondWin = findAnyFlagCell(state, attacker, FLAG_FIVE);
     if (secondWin !== -1) {
       unmakeMove(state, myWinAfter, defender, uBlock);
       unmakeMove(state, moveIdx, attacker, u1);
       return moveIdx;
     }
 
-    // If defender's forced block counter-wins immediately, this line fails
-    const defCounterWin = findFlagCell(state, defender, FLAG_WIN);
+    // If defender's forced block creates an immediate counter-5, this VCF line fails
+    const defCounterWin = findAnyFlagCell(state, defender, FLAG_FIVE);
     if (defCounterWin !== -1) {
       unmakeMove(state, myWinAfter, defender, uBlock);
       unmakeMove(state, moveIdx, attacker, u1);
@@ -906,8 +964,9 @@ function searchVCF(
 }
 
 /**
- * Negamax Alpha-Beta with Transposition Table, PVS-style narrowing,
- * forced-response pruning, and strict time abort.
+ * Minimax with Alpha-Beta Pruning (Negamax formulation), Transposition Table,
+ * Principal Variation Search (PVS), Move Ordering (top 10-12 candidates),
+ * and forced-block pruning.
  */
 function negamax(
   state: SearchState,
@@ -926,12 +985,16 @@ function negamax(
   }
 
   if (depth <= 0) {
-    return evaluateStatic(state, player);
+    return evaluateStatic(state, player, defenseWeight);
   }
 
   const ttIndex = (state.hashHi ^ (state.hashLo * 17)) & TT_MASK;
   let ttBestMove = -1;
-  if (ttFlag[ttIndex] !== TT_EMPTY && ttKeyHi[ttIndex] === state.hashHi && ttKeyLo[ttIndex] === state.hashLo) {
+  if (
+    ttFlag[ttIndex] !== TT_EMPTY &&
+    ttKeyHi[ttIndex] === state.hashHi &&
+    ttKeyLo[ttIndex] === state.hashLo
+  ) {
     ttBestMove = ttBest[ttIndex];
     if (ttDepth[ttIndex] >= depth) {
       const cached = ttScore[ttIndex];
@@ -952,7 +1015,7 @@ function negamax(
   );
 
   if (immediateWin !== -1) {
-    return SCORE_WIN + depth * 10_000;
+    return SCORE_FIVE + depth * 1_000;
   }
 
   if (moves.length === 0) return 0;
@@ -963,9 +1026,11 @@ function negamax(
       ? [
           {
             idx: oppWin,
-            orderScore: SCORE_WIN,
+            orderScore: SCORE_FIVE,
+            atkScore: 0,
+            defScore: SCORE_FIVE,
             atkFlags: 0,
-            defFlags: FLAG_WIN,
+            defFlags: FLAG_FIVE,
           },
         ]
       : moves;
@@ -974,7 +1039,7 @@ function negamax(
   const origAlpha = alpha;
   let bestVal = -Infinity;
   let bestMove = searchList[0].idx;
-  const nextWidth = Math.max(5, branchWidth - 1);
+  const nextWidth = Math.max(8, branchWidth - 1);
 
   for (let i = 0; i < searchList.length; i++) {
     const move = searchList[i];
@@ -994,7 +1059,7 @@ function negamax(
         ctx
       );
     } else {
-      // Null-window PVS probe for faster pruning
+      // Null-window PVS probe for fast alpha-beta pruning
       val = -negamax(
         state,
         depth - 1,
@@ -1035,7 +1100,6 @@ function negamax(
     if (alpha >= beta) break;
   }
 
-  // Save in Transposition Table
   if (!ctx.timedOut) {
     ttKeyHi[ttIndex] = state.hashHi;
     ttKeyLo[ttIndex] = state.hashLo;
@@ -1054,11 +1118,19 @@ function idxToMove(idx: number): { row: number; col: number } {
   return { row, col: idx - row * BOARD_SIZE };
 }
 
-function pickOpeningMove(board: Int8Array, stoneCount: number, difficulty: BotDifficulty): { row: number; col: number } | null {
+/**
+ * Opening variety (strictly when stoneCount < 3):
+ * - Empty board: varied central 3x3 square
+ * - 1 stone: randomly chooses among pro responses around the player's first stone
+ *   (diagonal, direct/orthogonal adjacent, or knight move) so no one can memorize patterns.
+ * - 2 stones: randomly picks among strong central attacking replies around the pair.
+ */
+function pickOpeningMove(
+  board: Int8Array,
+  stoneCount: number
+): { row: number; col: number } | null {
   if (stoneCount === 0) {
-    // Choose with slight variation across the central 3×3 squares (24..26)
-    const centerChoices: Array<[number, number]> = [
-      [25, 25],
+    const centerChoices: ReadonlyArray<readonly [number, number]> = [
       [25, 25],
       [24, 24],
       [24, 25],
@@ -1069,7 +1141,8 @@ function pickOpeningMove(board: Int8Array, stoneCount: number, difficulty: BotDi
       [26, 25],
       [26, 26],
     ];
-    const [row, col] = centerChoices[Math.floor(Math.random() * centerChoices.length)];
+    const [row, col] =
+      centerChoices[Math.floor(Math.random() * centerChoices.length)];
     return { row, col };
   }
 
@@ -1087,85 +1160,74 @@ function pickOpeningMove(board: Int8Array, stoneCount: number, difficulty: BotDi
       }
     }
 
-    const strongOffsets: ReadonlyArray<readonly [number, number]> =
-      difficulty === 'easy'
-        ? [
-            [0, 1],
-            [1, 0],
-            [0, -1],
-            [-1, 0],
-            [1, 1],
-            [-1, 1],
-          ]
-        : [
-            [1, 1],
-            [-1, 1],
-            [1, -1],
-            [-1, -1],
-            [0, 1],
-            [1, 0],
-            [0, -1],
-            [-1, 0],
-          ];
+    // Pro response families: diagonal (best), direct adjacent, and knight moves
+    const diagonalOffsets: ReadonlyArray<readonly [number, number]> = [
+      [1, 1],
+      [-1, 1],
+      [1, -1],
+      [-1, -1],
+    ];
+    const adjacentOffsets: ReadonlyArray<readonly [number, number]> = [
+      [0, 1],
+      [1, 0],
+      [0, -1],
+      [-1, 0],
+    ];
+    const knightOffsets: ReadonlyArray<readonly [number, number]> = [
+      [2, 1],
+      [2, -1],
+      [-2, 1],
+      [-2, -1],
+      [1, 2],
+      [1, -2],
+      [-1, 2],
+      [-1, -2],
+    ];
 
-    const valid: Array<{ row: number; col: number }> = [];
-    for (const [dr, dc] of strongOffsets) {
-      const nr = sr + dr;
-      const nc = sc + dc;
-      if (inBounds(nr, nc) && board[nr * BOARD_SIZE + nc] === 0) {
-        valid.push({ row: nr, col: nc });
+    const collectValid = (offsets: ReadonlyArray<readonly [number, number]>) => {
+      const out: Array<{ row: number; col: number }> = [];
+      for (const [dr, dc] of offsets) {
+        const nr = sr + dr;
+        const nc = sc + dc;
+        if (inBounds(nr, nc) && board[nr * BOARD_SIZE + nc] === 0) {
+          out.push({ row: nr, col: nc });
+        }
       }
+      return out;
+    };
+
+    const diag = collectValid(diagonalOffsets);
+    const adj = collectValid(adjacentOffsets);
+    const knight = collectValid(knightOffsets);
+
+    // Weighted pick across all 3 pro response styles so games feel genuinely varied
+    const r = Math.random();
+    let pool = diag;
+    if (r < 0.45 && diag.length > 0) {
+      pool = diag;
+    } else if (r < 0.8 && adj.length > 0) {
+      pool = adj;
+    } else if (knight.length > 0) {
+      pool = knight;
+    } else if (adj.length > 0) {
+      pool = adj;
     }
-    if (valid.length > 0) {
-      // Favor diagonals slightly in strong modes while keeping fresh openings
-      const pool = difficulty === 'easy' ? valid : valid.slice(0, Math.min(6, valid.length));
-      return pool[Math.floor(Math.random() * pool.length)];
+
+    // Prefer moves closer to center (never push the opening toward the board wall)
+    if (pool.length > 1) {
+      pool.sort(
+        (a, b) =>
+          Math.abs(a.row - 24.5) +
+          Math.abs(a.col - 24.5) -
+          (Math.abs(b.row - 24.5) + Math.abs(b.col - 24.5))
+      );
+      const topPool = pool.slice(0, Math.max(2, Math.min(4, pool.length)));
+      return topPool[Math.floor(Math.random() * topPool.length)];
     }
+    if (pool.length === 1) return pool[0];
   }
 
   return null;
-}
-
-/**
- * Selects among the Top 2–3 moves that are nearly equal to the best score
- * so the bot plays with authentic variety without sacrificing strength.
- */
-function selectWithStrategicVariety(
-  scoredMoves: Array<{ idx: number; val: number }>,
-  stoneCount: number,
-  isEarlyOpening: boolean
-): number {
-  if (scoredMoves.length <= 1) return scoredMoves[0].idx;
-
-  const best = scoredMoves[0].val;
-  // Never add variety on winning, forced-loss, or decisive tactical shots
-  if (Math.abs(best) >= SCORE_OPEN_THREE * 0.8) {
-    return scoredMoves[0].idx;
-  }
-
-  const maxPool = isEarlyOpening ? 3 : 2;
-  const relTolerance = isEarlyOpening ? 0.06 : 0.025;
-  const absFloor = isEarlyOpening ? 6_000 : 2_200;
-  const threshold = best - Math.max(absFloor, Math.abs(best) * relTolerance);
-
-  const pool: Array<{ idx: number; val: number }> = [scoredMoves[0]];
-  for (let i = 1; i < Math.min(maxPool, scoredMoves.length); i++) {
-    if (scoredMoves[i].val >= threshold) {
-      pool.push(scoredMoves[i]);
-    }
-  }
-
-  if (pool.length === 1) return pool[0].idx;
-
-  // Weighted random pick favoring #1 slightly
-  const r = Math.random();
-  if (stoneCount <= 4) {
-    return pool[Math.floor(r * pool.length)].idx;
-  }
-  if (pool.length === 2) {
-    return r < 0.62 ? pool[0].idx : pool[1].idx;
-  }
-  return r < 0.5 ? pool[0].idx : r < 0.82 ? pool[1].idx : pool[2].idx;
 }
 
 /**
@@ -1182,32 +1244,35 @@ export function computeBotMove(
   const state = createSearchState(sourceBoard);
   const opponent: Player = botPlayer === 1 ? 2 : 1;
 
-  // 1. Snappy varied opening (center 3×3 or strong adjacent response)
-  const opening = pickOpeningMove(state.board, state.stoneCount, difficulty);
-  if (opening) return opening;
+  // 1. Opening variation (when fewer than 3 stones are on the board)
+  if (state.stoneCount < 2) {
+    const opening = pickOpeningMove(state.board, state.stoneCount);
+    if (opening) return opening;
+  }
 
-  // 2. Immediate Win or Forced Block
-  const botWin = findFlagCell(state, botPlayer, FLAG_WIN);
-  if (botWin !== -1 && (difficulty !== 'easy' || Math.random() > 0.2)) {
+  // 2. PRIORITY #1: Immediate FIVE win for bot
+  const botWin = findAnyFlagCell(state, botPlayer, FLAG_FIVE);
+  if (botWin !== -1 && (difficulty !== 'easy' || Math.random() > 0.25)) {
     return idxToMove(botWin);
   }
 
-  const oppWin = findFlagCell(state, opponent, FLAG_WIN);
-  if (oppWin !== -1 && (difficulty !== 'easy' || Math.random() > 0.3)) {
+  // 3. PRIORITY #2: Mandatory BLOCK FIVE against opponent
+  const oppWin = findAnyFlagCell(state, opponent, FLAG_FIVE);
+  if (oppWin !== -1 && (difficulty !== 'easy' || Math.random() > 0.35)) {
     return idxToMove(oppWin);
   }
 
+  // Strict 1.2x defense multiplier for Bot Enbatab / Extreme
   const defenseWeight =
     difficulty === 'easy'
-      ? 0.72
+      ? 0.75
       : difficulty === 'hard'
-      ? 1.08
-      : difficulty === 'extreme'
-      ? 1.2
-      : 1.26;
+      ? 1.12
+      : 1.2;
 
   const isUnbeatable = difficulty === 'unbeatable';
-  const rootWidth = isUnbeatable ? 14 : difficulty === 'extreme' ? 11 : 10;
+  const rootWidth = isUnbeatable ? 12 : difficulty === 'extreme' ? 10 : 10;
+
   const { moves: rootMoves } = generateOrderedMoves(
     state,
     botPlayer,
@@ -1229,87 +1294,119 @@ export function computeBotMove(
     return idxToMove(pick.idx);
   }
 
-  // 3. Immediate unstoppable fork for Bot (Open Four, Double Four, Four+Three)
-  const myKiller = findFlagCell(state, botPlayer, KILLER_MASK);
+  // Opening move #2 for Bot (when exactly 2 stones are on the board): pick randomly among top 3 pro replies
+  if (state.stoneCount === 2) {
+    const pool = rootMoves.slice(0, Math.min(4, rootMoves.length));
+    const topScore = pool[0].orderScore;
+    const validTop = pool.filter((m) => m.orderScore >= topScore * 0.75);
+    const chosen = validTop[Math.floor(Math.random() * validTop.length)] ?? pool[0];
+    return idxToMove(chosen.idx);
+  }
+
+  // 4. Bot immediate killer fork (OPEN_FOUR, DOUBLE_FOUR, FOUR_THREE)
+  const myKiller = findBestFlagCell(
+    state,
+    botPlayer,
+    opponent,
+    KILLER_FOUR_MASK,
+    false
+  );
   if (myKiller !== -1) {
     return idxToMove(myKiller);
   }
 
-  // HARD: crisp 1-ply + light variation
+  // HARD: solid 1-ply tactical play
   if (difficulty === 'hard') {
-    const ranked = rootMoves.map((m) => ({ idx: m.idx, val: m.orderScore }));
-    return idxToMove(selectWithStrategicVariety(ranked, state.stoneCount, state.stoneCount <= 4));
+    return idxToMove(rootMoves[0].idx);
   }
 
-  // 4. VCF Search (Victory by Continuous Four) for Bot BEFORE defending non-immediate threats
-  const startTime = Date.now();
-  const vcfBudget = isUnbeatable ? 160 : 80;
-  const vcfNodes = { count: 0 };
+  // 5. Immediate VCF search (Victory by Continuous Four) for Bot
+  const vcfBudget = isUnbeatable ? 160 : 75;
   const botVcf = searchVCF(
     state,
     botPlayer,
-    isUnbeatable ? 10 : 6,
-    startTime + vcfBudget,
-    vcfNodes
+    isUnbeatable ? 12 : 7,
+    Date.now() + vcfBudget,
+    { count: 0 }
   );
   if (botVcf !== -1) {
     return idxToMove(botVcf);
   }
 
-  // 5. Block opponent's immediate Open Four / Double Four / Four+Three
-  const oppKiller = findFlagCell(state, opponent, KILLER_MASK);
-  if (oppKiller !== -1) {
-    return idxToMove(oppKiller);
+  // 6. Check opponent immediate killer threats (OPEN_FOUR, DOUBLE_FOUR, FOUR_THREE)
+  const oppOpenFour = findBestFlagCell(
+    state,
+    opponent,
+    botPlayer,
+    FLAG_OPEN_FOUR,
+    true
+  );
+  if (oppOpenFour !== -1) {
+    // Unless bot has a closed four that starts a tactic, block immediately!
+    const myClosedFour = findBestFlagCell(
+      state,
+      botPlayer,
+      opponent,
+      FLAG_CLOSED_FOUR,
+      false
+    );
+    if (myClosedFour === -1) {
+      return idxToMove(oppOpenFour);
+    }
   }
 
-  // 6. Check if opponent has a winning VCF that we must preempt
-  const oppVcfBudget = isUnbeatable ? 110 : 55;
-  const oppVcfNodes = { count: 0 };
+  // 7. Opponent VCF trap detector: find if opponent threatens a forced VCF win
+  const oppVcfBudget = isUnbeatable ? 110 : 50;
   const oppVcf = searchVCF(
     state,
     opponent,
-    isUnbeatable ? 8 : 5,
+    isUnbeatable ? 9 : 6,
     Date.now() + oppVcfBudget,
-    oppVcfNodes
+    { count: 0 }
   );
 
-  // If opponent threatens a forced VCF, boost that defense move to the front of root candidates
-  // so Iterative Deepening verifies whether blocking it truly neutralizes the threat.
+  // Collect all urgent defensive squares so Minimax never drops a critical block out of the top 10-12
   let orderedRoot = rootMoves;
   const myFlags = botPlayer === 1 ? state.flags1 : state.flags2;
   const oppFlags = botPlayer === 1 ? state.flags2 : state.flags1;
-  if (oppVcf !== -1 && !orderedRoot.some((m) => m.idx === oppVcf)) {
-    orderedRoot = [
-      {
-        idx: oppVcf,
-        orderScore: SCORE_OPEN_FOUR,
-        atkFlags: myFlags[oppVcf],
-        defFlags: oppFlags[oppVcf],
-      },
-      ...orderedRoot.slice(0, rootWidth - 1),
-    ];
-  } else if (oppVcf !== -1) {
-    const idxInRoot = orderedRoot.findIndex((m) => m.idx === oppVcf);
-    if (idxInRoot > 0) {
-      const target = orderedRoot[idxInRoot];
+  const myScores = botPlayer === 1 ? state.scores1 : state.scores2;
+  const oppScores = botPlayer === 1 ? state.scores2 : state.scores1;
+
+  if (oppVcf !== -1) {
+    const existingIdx = orderedRoot.findIndex((m) => m.idx === oppVcf);
+    if (existingIdx > 0) {
+      const target = orderedRoot[existingIdx];
       orderedRoot = [
         target,
-        ...orderedRoot.slice(0, idxInRoot),
-        ...orderedRoot.slice(idxInRoot + 1),
+        ...orderedRoot.slice(0, existingIdx),
+        ...orderedRoot.slice(existingIdx + 1),
+      ];
+    } else if (existingIdx === -1) {
+      orderedRoot = [
+        {
+          idx: oppVcf,
+          orderScore: SCORE_OPEN_FOUR * 2,
+          atkScore: myScores[oppVcf],
+          defScore: oppScores[oppVcf],
+          atkFlags: myFlags[oppVcf],
+          defFlags: oppFlags[oppVcf],
+        },
+        ...orderedRoot.slice(0, rootWidth - 1),
       ];
     }
   }
 
-  // 7. Iterative Deepening Negamax Alpha-Beta (depths 1 → 4..6 within time budget)
-  const searchTimeBudget = isUnbeatable ? 420 : 210;
-  const hardDeadline = Date.now() + searchTimeBudget;
-  const maxDepth = isUnbeatable ? 6 : 4;
+  // 8. Iterative Deepening Minimax + Alpha-Beta Pruning (depth 1 → 4 for Unbeatable, 1 → 3 for Extreme)
+  const searchBudgetMs = isUnbeatable ? 520 : 240;
+  const hardDeadline = Date.now() + searchBudgetMs;
+  const maxDepth = isUnbeatable ? 4 : 3;
 
-  // Fallback scores from static ordering in case depth 1 times out on very slow devices
-  let completedRootScores: Array<{ idx: number; val: number }> = orderedRoot.map((m) => ({
-    idx: m.idx,
-    val: m.orderScore,
-  }));
+  let completedRootScores: Array<{ idx: number; val: number }> = orderedRoot.map(
+    (m) => ({
+      idx: m.idx,
+      val: m.orderScore,
+    })
+  );
   let searchOrder = orderedRoot.map((m) => m.idx);
   const rootOrderMap = new Map<number, number>();
   for (const m of orderedRoot) {
@@ -1323,13 +1420,7 @@ export function computeBotMove(
     const iterScores: Array<{ idx: number; val: number }> = [];
     let alpha = -Infinity;
     const beta = Infinity;
-    const innerWidth = isUnbeatable
-      ? depth >= 5
-        ? 7
-        : depth >= 4
-        ? 9
-        : 11
-      : 8;
+    const innerWidth = isUnbeatable ? (depth >= 4 ? 10 : 12) : 10;
 
     for (let i = 0; i < searchOrder.length; i++) {
       const moveIdx = searchOrder[i];
@@ -1380,9 +1471,9 @@ export function computeBotMove(
       if (ctx.timedOut) break;
 
       if (score > alpha) alpha = score;
-      // Subtle tie-break nudge stored for sorting only (keeps exact PVS alpha clean)
-      const tacticalNudge = (rootOrderMap.get(moveIdx) ?? 0) * 0.0005;
-      iterScores.push({ idx: moveIdx, val: score + tacticalNudge });
+      // Subtle static tie-break nudge so equally evaluated moves pick the highest-priority tactical square
+      const nudge = (rootOrderMap.get(moveIdx) ?? 0) * 0.0005;
+      iterScores.push({ idx: moveIdx, val: score + nudge });
     }
 
     if (!ctx.timedOut && iterScores.length === searchOrder.length) {
@@ -1390,8 +1481,8 @@ export function computeBotMove(
       completedRootScores = iterScores;
       searchOrder = iterScores.map((s) => s.idx);
 
-      // Stop early if a forced winning line has already been proven
-      if (iterScores[0].val >= SCORE_WIN * 0.9) {
+      // Early exit when a forced win has been mathematically proven
+      if (iterScores[0].val >= SCORE_FIVE * 0.85) {
         break;
       }
     } else {
@@ -1399,19 +1490,14 @@ export function computeBotMove(
     }
   }
 
-  // If opponent had a proven VCF and Alpha-Beta didn't find a counter-win, ensure we play the VCF block
-  if (oppVcf !== -1 && completedRootScores[0].val < SCORE_OPEN_FOUR) {
+  // If opponent had a proven VCF and Alpha-Beta didn't find a forced counter-win, play the VCF block
+  if (oppVcf !== -1 && completedRootScores[0].val < SCORE_OPEN_FOUR * 2) {
     const chosen = completedRootScores[0];
-    const blockEntry = completedRootScores.find((m) => m.idx === oppVcf);
-    if (!blockEntry || chosen.val <= -(SCORE_OPEN_FOUR * 0.5)) {
+    if (chosen.val <= -SCORE_OPEN_FOUR) {
       return idxToMove(oppVcf);
     }
   }
 
-  const chosenIdx = selectWithStrategicVariety(
-    completedRootScores,
-    state.stoneCount,
-    state.stoneCount <= 4
-  );
-  return idxToMove(chosenIdx);
+  // Strictly pick the #1 strongest move after the opening — zero random blunders
+  return idxToMove(completedRootScores[0].idx);
 }

@@ -2030,7 +2030,7 @@ export default function TizeApp() {
     if (!isBotTurnNow) return;
 
     const requestId = ++botRequestIdRef.current;
-    const delayMs = mode === 'bet_bot' ? 160 : 220;
+    const delayMs = mode === 'bet_bot' ? 80 : 120;
     const aiDiff: BotDifficulty = mode === 'bet_bot' ? 'unbeatable' : difficulty;
 
     const runFallback = (boardCopy: Int8Array) => {
