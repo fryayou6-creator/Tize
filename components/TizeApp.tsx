@@ -40,6 +40,7 @@ import { useTurnTimer } from '@/hooks/useTurnTimer';
 import {
   appendSupabaseMove,
   cancelSupabaseRoom,
+  checkPublicRoomAvailabilityById,
   createSupabaseRoom,
   fetchActivePublicChallenges,
   fetchMySupabaseTransactions,
@@ -1192,9 +1193,13 @@ export default function TizeApp() {
     const roomSnap = activeRoomRef.current;
     const currProfile = profileRef.current;
 
-    if (roomSnap && roomSnap.status === 'waiting' && currProfile) {
+    if (
+      roomSnap &&
+      (roomSnap.status === 'waiting' || roomSnap.status === 'pending_host') &&
+      currProfile
+    ) {
       setOnlineBusy(true);
-      const res = await cancelSupabaseRoom(roomSnap.id, 'cancelled');
+      const res = await respondToPublicChallenge(roomSnap.id, false);
       setOnlineBusy(false);
 
       if (!res.ok) {
@@ -1214,6 +1219,8 @@ export default function TizeApp() {
 
     setActiveRoom(null);
     setPublicJoinedRoom(null);
+    setPendingHostRoom(null);
+    setRespondError('');
     setShowPublicChallengeModal(false);
   }, [refreshProfileAndTransactions, showErrorToast]);
 
@@ -1251,51 +1258,33 @@ export default function TizeApp() {
       );
       if (!currProfile) return;
 
-      const invalidMsg = 'Defi sa a envalid oswa li deja anile.';
-      const dismissInvalid = () => {
+      const unavailableMsg = 'Chanm sa pa disponib.';
+      const removeAndNotifyUnavailable = () => {
         dismissedChallengeIdsRef.current.add(challenge.id);
         setIncomingPublicChallenges((prev) =>
           prev.filter((r) => r.id !== challenge.id)
         );
         setPublicPopupError('');
-        showErrorToast(invalidMsg);
+        showErrorToast(unavailableMsg);
       };
-
-      // 1. Pre-check locally before calling Supabase
-      if (
-        challenge.status !== 'waiting' ||
-        Boolean(challenge.guest_id) ||
-        (challenge.expires_at &&
-          new Date(challenge.expires_at).getTime() <= Date.now())
-      ) {
-        dismissInvalid();
-        return;
-      }
 
       setPublicPopupError('');
       setAcceptingChallengeId(challenge.id);
 
-      // 2. Fresh DB verification BEFORE joining
-      const checkRes = await fetchSupabaseRoomByCode(challenge.code);
-      if (
-        checkRes.error ||
-        !checkRes.room ||
-        checkRes.room.status !== 'waiting' ||
-        Boolean(checkRes.room.guest_id) ||
-        (checkRes.room.expires_at &&
-          new Date(checkRes.room.expires_at).getTime() <= Date.now())
-      ) {
+      // Direct query BEFORE join_room_by_code:
+      // select id, status, expires_at from public.rooms where id = notification.room_id single()
+      const availability = await checkPublicRoomAvailabilityById(challenge.id);
+      if (!availability.available) {
         setAcceptingChallengeId(null);
-        dismissInvalid();
+        removeAndNotifyUnavailable();
         return;
       }
 
-      // 3. Atomic RPC join (sets status='pending_host' for is_public=true)
       const res = await joinSupabaseRoom(challenge.code, currProfile);
       setAcceptingChallengeId(null);
 
       if (!res.ok || !res.room) {
-        const realErr = res.error || invalidMsg;
+        const realErr = res.error || unavailableMsg;
         const lower = realErr.toLowerCase();
         if (
           lower.includes('anile') ||
@@ -1304,24 +1293,11 @@ export default function TizeApp() {
           lower.includes('expired') ||
           lower.includes('cancelled') ||
           lower.includes('pa jwenn') ||
+          lower.includes('pa disponib') ||
           lower.includes('konfimasyon') ||
           lower.includes('plen')
         ) {
-          dismissedChallengeIdsRef.current.add(challenge.id);
-          setIncomingPublicChallenges((prev) =>
-            prev.filter((r) => r.id !== challenge.id)
-          );
-          setPublicPopupError('');
-          showErrorToast(
-            lower.includes('anile') ||
-              lower.includes('envalid') ||
-              lower.includes('ekspire') ||
-              lower.includes('expired') ||
-              lower.includes('cancelled') ||
-              lower.includes('pa jwenn')
-              ? invalidMsg
-              : realErr
-          );
+          removeAndNotifyUnavailable();
           return;
         }
         setPublicPopupError(realErr);
@@ -1359,7 +1335,7 @@ export default function TizeApp() {
         return;
       }
 
-      dismissInvalid();
+      removeAndNotifyUnavailable();
     },
     [requireAuth, refreshProfileAndTransactions, enterOnlineMatch, showErrorToast]
   );

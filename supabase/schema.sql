@@ -664,10 +664,49 @@ begin
     );
   end if;
 
+  if v_room.status = 'waiting' and coalesce(p_accept, false) = false then
+    if v_uid is distinct from v_room.host_id then
+      return jsonb_build_object(
+        'ok', false,
+        'error', 'Sèlman kreyatè defi a ki ka anile li pandan li an atant.'
+      );
+    end if;
+
+    update public.rooms
+    set status = 'cancelled',
+        winner_id = null,
+        updated_at = now()
+    where id = p_room_id
+      and status = 'waiting'
+      and guest_id is null
+    returning * into v_room;
+
+    if not found then
+      select balance into v_new_balance from public.profiles where id = v_uid;
+      return jsonb_build_object(
+        'ok', false,
+        'error', 'Chanm sa pa disponib.'
+      );
+    end if;
+
+    update public.profiles
+    set balance = balance + v_room.stake
+    where id = v_room.host_id
+    returning balance into v_new_balance;
+
+    return jsonb_build_object(
+      'ok', true,
+      'status', 'cancelled',
+      'refunded', v_room.stake,
+      'room', to_jsonb(v_room),
+      'new_balance', v_new_balance
+    );
+  end if;
+
   if v_room.status <> 'pending_host' then
     return jsonb_build_object(
       'ok', false,
-      'error', 'Defi sa a pa an atant konfimasyon ankò.'
+      'error', 'Chanm sa pa disponib.'
     );
   end if;
 

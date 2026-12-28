@@ -912,6 +912,38 @@ export async function fetchActivePublicChallenges(
     );
 }
 
+export async function checkPublicRoomAvailabilityById(
+  roomId: string
+): Promise<{
+  available: boolean;
+  status?: string;
+  expiresAt?: string | null;
+}> {
+  if (!supabase || !roomId) {
+    return { available: false };
+  }
+
+  const { data, error } = await supabase
+    .from('rooms')
+    .select('id, status, expires_at')
+    .eq('id', roomId)
+    .single();
+
+  if (error || !data) {
+    return { available: false };
+  }
+
+  const status = String(data.status || '');
+  const expiresAt = data.expires_at ? String(data.expires_at) : null;
+  const isExpired = Boolean(expiresAt && new Date(expiresAt) <= new Date());
+
+  if (status !== 'waiting' || isExpired) {
+    return { available: false, status, expiresAt };
+  }
+
+  return { available: true, status, expiresAt };
+}
+
 export async function fetchSupabaseRoomByCode(
   code: string
 ): Promise<{ room: SupabaseRoom | null; error?: string }> {
