@@ -80,10 +80,6 @@ let lastDifficulty: BotDifficulty | null = null;
 
 // Preallocated undo stack (eliminates per-node GC allocations)
 const MAX_STACK = 64;
-const undoMinR = new Int16Array(MAX_STACK);
-const undoMaxR = new Int16Array(MAX_STACK);
-const undoMinC = new Int16Array(MAX_STACK);
-const undoMaxC = new Int16Array(MAX_STACK);
 const undoS1 = new Float64Array(MAX_STACK);
 const undoS2 = new Float64Array(MAX_STACK);
 const undoF1 = new Uint8Array(MAX_STACK);
@@ -409,14 +405,33 @@ interface SearchState {
   scores2: Float64Array;
   flags1: Uint8Array;
   flags2: Uint8Array;
-  minR: number;
-  maxR: number;
-  minC: number;
-  maxC: number;
+  // Sparse O(1) active empty candidate set (never scans all 2,500 cells during search)
+  activeCells: Int16Array;
+  activePos: Int16Array;
+  activeCount: number;
   hashHi: number;
   hashLo: number;
   stoneCount: number;
   ply: number;
+}
+
+function addActiveCell(state: SearchState, idx: number) {
+  if (state.activePos[idx] !== -1) return;
+  const pos = state.activeCount;
+  state.activeCells[pos] = idx;
+  state.activePos[idx] = pos;
+  state.activeCount = pos + 1;
+}
+
+function removeActiveCell(state: SearchState, idx: number) {
+  const pos = state.activePos[idx];
+  if (pos === -1) return;
+  const lastPos = state.activeCount - 1;
+  const lastIdx = state.activeCells[lastPos];
+  state.activeCells[pos] = lastIdx;
+  state.activePos[lastIdx] = pos;
+  state.activePos[idx] = -1;
+  state.activeCount = lastPos;
 }
 
 function createSearchState(sourceBoard: Int8Array): SearchState {
@@ -426,14 +441,25 @@ function createSearchState(sourceBoard: Int8Array): SearchState {
   const scores2 = new Float64Array(TOTAL_CELLS);
   const flags1 = new Uint8Array(TOTAL_CELLS);
   const flags2 = new Uint8Array(TOTAL_CELLS);
+  const activeCells = new Int16Array(TOTAL_CELLS);
+  const activePos = new Int16Array(TOTAL_CELLS);
+  activePos.fill(-1);
 
-  let minR = BOARD_SIZE;
-  let maxR = -1;
-  let minC = BOARD_SIZE;
-  let maxC = -1;
-  let hashHi = 0;
-  let hashLo = 0;
-  let stoneCount = 0;
+  const state: SearchState = {
+    board,
+    neighbors,
+    scores1,
+    scores2,
+    flags1,
+    flags2,
+    activeCells,
+    activePos,
+    activeCount: 0,
+    hashHi: 0,
+    hashLo: 0,
+    stoneCount: 0,
+    ply: 0,
+  };
 
   for (let r = 0; r < BOARD_SIZE; r++) {
     const off = r * BOARD_SIZE;
@@ -441,20 +467,16 @@ function createSearchState(sourceBoard: Int8Array): SearchState {
       const idx = off + c;
       const cell = board[idx];
       if (cell !== 0) {
-        stoneCount++;
-        if (r < minR) minR = r;
-        if (r > maxR) maxR = r;
-        if (c < minC) minC = c;
-        if (c > maxC) maxC = c;
-
+        state.stoneCount++;
         if (cell === 1) {
-          hashHi ^= ZOBRIST_HI_P1[idx];
-          hashLo ^= ZOBRIST_LO_P1[idx];
+          state.hashHi ^= ZOBRIST_HI_P1[idx];
+          state.hashLo ^= ZOBRIST_LO_P1[idx];
         } else {
-          hashHi ^= ZOBRIST_HI_P2[idx];
-          hashLo ^= ZOBRIST_LO_P2[idx];
+          state.hashHi ^= ZOBRIST_HI_P2[idx];
+          state.hashLo ^= ZOBRIST_LO_P2[idx];
         }
 
+        // Radius 2 sparse neighborhood around played stones
         const r0 = r > 1 ? r - 2 : 0;
         const r1 = r < BOARD_SIZE - 2 ? r + 2 : BOARD_SIZE - 1;
         const c0 = c > 1 ? c - 2 : 0;
@@ -462,50 +484,31 @@ function createSearchState(sourceBoard: Int8Array): SearchState {
         for (let nr = r0; nr <= r1; nr++) {
           const nOff = nr * BOARD_SIZE;
           for (let nc = c0; nc <= c1; nc++) {
-            neighbors[nOff + nc]++;
+            const nIdx = nOff + nc;
+            const prevN = neighbors[nIdx];
+            neighbors[nIdx] = prevN + 1;
+            if (prevN === 0 && board[nIdx] === 0) {
+              addActiveCell(state, nIdx);
+            }
           }
         }
       }
     }
   }
 
-  if (stoneCount > 0) {
-    const r0 = Math.max(0, minR - 2);
-    const r1 = Math.min(BOARD_SIZE - 1, maxR + 2);
-    const c0 = Math.max(0, minC - 2);
-    const c1 = Math.min(BOARD_SIZE - 1, maxC + 2);
-    for (let r = r0; r <= r1; r++) {
-      const off = r * BOARD_SIZE;
-      for (let c = c0; c <= c1; c++) {
-        const idx = off + c;
-        if (board[idx] === 0 && neighbors[idx] > 0) {
-          const e1 = evaluateCellExact(board, r, c, idx, 1);
-          const e2 = evaluateCellExact(board, r, c, idx, 2);
-          scores1[idx] = e1.score;
-          flags1[idx] = e1.flags;
-          scores2[idx] = e2.score;
-          flags2[idx] = e2.flags;
-        }
-      }
-    }
+  for (let i = 0; i < state.activeCount; i++) {
+    const idx = state.activeCells[i];
+    const r = (idx / BOARD_SIZE) | 0;
+    const c = idx - r * BOARD_SIZE;
+    const e1 = evaluateCellExact(board, r, c, idx, 1);
+    const e2 = evaluateCellExact(board, r, c, idx, 2);
+    scores1[idx] = e1.score;
+    flags1[idx] = e1.flags;
+    scores2[idx] = e2.score;
+    flags2[idx] = e2.flags;
   }
 
-  return {
-    board,
-    neighbors,
-    scores1,
-    scores2,
-    flags1,
-    flags2,
-    minR,
-    maxR,
-    minC,
-    maxC,
-    hashHi,
-    hashLo,
-    stoneCount,
-    ply: 0,
-  };
+  return state;
 }
 
 function updateScoresAround(state: SearchState, row: number, col: number) {
@@ -535,10 +538,6 @@ function makeMove(state: SearchState, idx: number, player: Player) {
   const r = (idx / BOARD_SIZE) | 0;
   const c = idx - r * BOARD_SIZE;
 
-  undoMinR[p] = state.minR;
-  undoMaxR[p] = state.maxR;
-  undoMinC[p] = state.minC;
-  undoMaxC[p] = state.maxC;
   undoS1[p] = state.scores1[idx];
   undoS2[p] = state.scores2[idx];
   undoF1[p] = state.flags1[idx];
@@ -546,16 +545,12 @@ function makeMove(state: SearchState, idx: number, player: Player) {
   state.ply = p + 1;
 
   state.board[idx] = player;
+  removeActiveCell(state, idx);
   state.scores1[idx] = 0;
   state.scores2[idx] = 0;
   state.flags1[idx] = 0;
   state.flags2[idx] = 0;
   state.stoneCount++;
-
-  if (r < state.minR) state.minR = r;
-  if (r > state.maxR) state.maxR = r;
-  if (c < state.minC) state.minC = c;
-  if (c > state.maxC) state.maxC = c;
 
   if (player === 1) {
     state.hashHi ^= ZOBRIST_HI_P1[idx];
@@ -576,6 +571,7 @@ function makeMove(state: SearchState, idx: number, player: Player) {
       const prevN = state.neighbors[nIdx];
       state.neighbors[nIdx] = prevN + 1;
       if (prevN === 0 && state.board[nIdx] === 0) {
+        addActiveCell(state, nIdx);
         const e1 = evaluateCellExact(state.board, nr, nc, nIdx, 1);
         const e2 = evaluateCellExact(state.board, nr, nc, nIdx, 2);
         state.scores1[nIdx] = e1.score;
@@ -596,16 +592,14 @@ function unmakeMove(state: SearchState, idx: number, player: Player) {
   const c = idx - r * BOARD_SIZE;
 
   state.board[idx] = 0;
+  if (state.neighbors[idx] > 0) {
+    addActiveCell(state, idx);
+  }
   state.scores1[idx] = undoS1[p];
   state.scores2[idx] = undoS2[p];
   state.flags1[idx] = undoF1[p];
   state.flags2[idx] = undoF2[p];
   state.stoneCount--;
-
-  state.minR = undoMinR[p];
-  state.maxR = undoMaxR[p];
-  state.minC = undoMinC[p];
-  state.maxC = undoMaxC[p];
 
   if (player === 1) {
     state.hashHi ^= ZOBRIST_HI_P1[idx];
@@ -626,6 +620,7 @@ function unmakeMove(state: SearchState, idx: number, player: Player) {
       const nextN = state.neighbors[nIdx] - 1;
       state.neighbors[nIdx] = nextN;
       if (nextN === 0 && state.board[nIdx] === 0) {
+        removeActiveCell(state, nIdx);
         state.scores1[nIdx] = 0;
         state.scores2[nIdx] = 0;
         state.flags1[nIdx] = 0;
@@ -664,59 +659,54 @@ function generateOrderedMoves(
   const myFlags = player === 1 ? state.flags1 : state.flags2;
   const oppFlags = player === 1 ? state.flags2 : state.flags1;
 
-  const r0 = Math.max(0, state.minR - 2);
-  const r1 = Math.min(BOARD_SIZE - 1, state.maxR + 2);
-  const c0 = Math.max(0, state.minC - 2);
-  const c1 = Math.min(BOARD_SIZE - 1, state.maxC + 2);
-
   const kA = ply < MAX_STACK ? killerMoveA[ply] : -1;
   const kB = ply < MAX_STACK ? killerMoveB[ply] : -1;
+  const count = state.activeCount;
+  const active = state.activeCells;
 
   let immediateWin = -1;
   let oppWin = -1;
   const list: ScoredCandidate[] = [];
 
-  for (let r = r0; r <= r1; r++) {
-    const off = r * BOARD_SIZE;
-    for (let c = c0; c <= c1; c++) {
-      const idx = off + c;
-      if (state.board[idx] !== 0 || state.neighbors[idx] === 0) continue;
+  for (let i = 0; i < count; i++) {
+    const idx = active[i];
+    const mf = myFlags[idx];
+    const of = oppFlags[idx];
+    const ms = myScores[idx];
+    const os = oppScores[idx];
 
-      const mf = myFlags[idx];
-      const of = oppFlags[idx];
-      const ms = myScores[idx];
-      const os = oppScores[idx];
+    if ((mf & FLAG_FIVE) !== 0) immediateWin = idx;
+    if ((of & FLAG_FIVE) !== 0) oppWin = idx;
 
-      if ((mf & FLAG_FIVE) !== 0) immediateWin = idx;
-      if ((of & FLAG_FIVE) !== 0) oppWin = idx;
+    // 1.5x fork-defense bonus against OPEN_THREE, BROKEN_THREE, or fork threat
+    // (1.35x+ baseline when defending as White against Black's first-move advantage)
+    const effDefMult =
+      (of & FORK_DEF_MASK) !== 0
+        ? Math.max(baseDefWeight, 1.5)
+        : player === 2
+        ? Math.max(baseDefWeight, 1.35)
+        : baseDefWeight;
+    let order = ms + os * effDefMult;
 
-      // 1.5x fork-defense bonus whenever opponent has OPEN_THREE, BROKEN_THREE, or fork threat
-      const effDefMult =
-        (of & FORK_DEF_MASK) !== 0
-          ? Math.max(baseDefWeight, 1.5)
-          : baseDefWeight;
-      let order = ms + os * effDefMult;
+    if (idx === ttMoveIdx) order += 50_000_000;
+    if ((mf & FLAG_FIVE) !== 0) order += 30_000_000;
+    else if ((of & FLAG_FIVE) !== 0) order += 25_000_000;
+    else if ((mf & KILLER_FOUR_MASK) !== 0) order += 3_000_000;
+    else if ((of & (FLAG_OPEN_FOUR | FLAG_DOUBLE_FOUR)) !== 0) order += 2_600_000;
+    else if ((of & FLAG_FOUR_THREE) !== 0) order += 2_300_000;
+    else if ((of & FLAG_DOUBLE_OPEN_THREE) !== 0) order += 1_800_000;
+    else if ((mf & FLAG_DOUBLE_OPEN_THREE) !== 0) order += 1_200_000;
+    else if (idx === kA) order += 40_000;
+    else if (idx === kB) order += 25_000;
 
-      if (idx === ttMoveIdx) order += 50_000_000;
-      if ((mf & FLAG_FIVE) !== 0) order += 30_000_000;
-      else if ((of & FLAG_FIVE) !== 0) order += 25_000_000;
-      else if ((mf & KILLER_FOUR_MASK) !== 0) order += 3_000_000;
-      else if ((of & (FLAG_OPEN_FOUR | FLAG_DOUBLE_FOUR)) !== 0) order += 2_600_000;
-      else if ((of & FLAG_FOUR_THREE) !== 0) order += 2_300_000;
-      else if ((of & FLAG_DOUBLE_OPEN_THREE) !== 0) order += 1_800_000;
-      else if ((mf & FLAG_DOUBLE_OPEN_THREE) !== 0) order += 1_200_000;
-      else if (idx === kA) order += 40_000;
-      else if (idx === kB) order += 25_000;
-
-      list.push({
-        idx,
-        orderScore: order,
-        atkScore: ms,
-        defScore: os,
-        atkFlags: mf,
-        defFlags: of,
-      });
-    }
+    list.push({
+      idx,
+      orderScore: order,
+      atkScore: ms,
+      defScore: os,
+      atkFlags: mf,
+      defFlags: of,
+    });
   }
 
   list.sort((a, b) => b.orderScore - a.orderScore);
@@ -738,31 +728,24 @@ function collectFlagCells(
   const targetScores = player === 1 ? state.scores1 : state.scores2;
   const otherFlags = opponent === 1 ? state.flags1 : state.flags2;
   const otherScores = opponent === 1 ? state.scores1 : state.scores2;
-
-  const r0 = Math.max(0, state.minR - 2);
-  const r1 = Math.min(BOARD_SIZE - 1, state.maxR + 2);
-  const c0 = Math.max(0, state.minC - 2);
-  const c1 = Math.min(BOARD_SIZE - 1, state.maxC + 2);
+  const count = state.activeCount;
+  const active = state.activeCells;
 
   const out: ScoredCandidate[] = [];
-  for (let r = r0; r <= r1; r++) {
-    const off = r * BOARD_SIZE;
-    for (let c = c0; c <= c1; c++) {
-      const idx = off + c;
-      if (state.board[idx] !== 0 || state.neighbors[idx] === 0) continue;
-      if ((targetFlags[idx] & flagMask) === 0) continue;
+  for (let i = 0; i < count; i++) {
+    const idx = active[i];
+    if ((targetFlags[idx] & flagMask) === 0) continue;
 
-      const ts = targetScores[idx];
-      const os = otherScores[idx];
-      out.push({
-        idx,
-        orderScore: ts * defBias + os,
-        atkScore: os,
-        defScore: ts,
-        atkFlags: otherFlags[idx],
-        defFlags: targetFlags[idx],
-      });
-    }
+    const ts = targetScores[idx];
+    const os = otherScores[idx];
+    out.push({
+      idx,
+      orderScore: ts * defBias + os,
+      atkScore: os,
+      defScore: ts,
+      atkFlags: otherFlags[idx],
+      defFlags: targetFlags[idx],
+    });
   }
   out.sort((a, b) => b.orderScore - a.orderScore);
   return out;
@@ -778,29 +761,22 @@ function findBestFlagCell(
   const targetFlags = player === 1 ? state.flags1 : state.flags2;
   const targetScores = player === 1 ? state.scores1 : state.scores2;
   const otherScores = opponent === 1 ? state.scores1 : state.scores2;
-
-  const r0 = Math.max(0, state.minR - 2);
-  const r1 = Math.min(BOARD_SIZE - 1, state.maxR + 2);
-  const c0 = Math.max(0, state.minC - 2);
-  const c1 = Math.min(BOARD_SIZE - 1, state.maxC + 2);
+  const count = state.activeCount;
+  const active = state.activeCells;
 
   let bestIdx = -1;
   let bestScore = -Infinity;
 
-  for (let r = r0; r <= r1; r++) {
-    const off = r * BOARD_SIZE;
-    for (let c = c0; c <= c1; c++) {
-      const idx = off + c;
-      if (state.board[idx] !== 0 || state.neighbors[idx] === 0) continue;
-      if ((targetFlags[idx] & flagMask) === 0) continue;
+  for (let i = 0; i < count; i++) {
+    const idx = active[i];
+    if ((targetFlags[idx] & flagMask) === 0) continue;
 
-      const combined = preferDefense
-        ? targetScores[idx] * 1.5 + otherScores[idx]
-        : targetScores[idx] + otherScores[idx] * 0.6;
-      if (combined > bestScore) {
-        bestScore = combined;
-        bestIdx = idx;
-      }
+    const combined = preferDefense
+      ? targetScores[idx] * 1.5 + otherScores[idx]
+      : targetScores[idx] + otherScores[idx] * 0.6;
+    if (combined > bestScore) {
+      bestScore = combined;
+      bestIdx = idx;
     }
   }
   return bestIdx;
@@ -812,22 +788,13 @@ function findAnyFlagCell(
   flagMask: number
 ): number {
   const flags = player === 1 ? state.flags1 : state.flags2;
-  const r0 = Math.max(0, state.minR - 2);
-  const r1 = Math.min(BOARD_SIZE - 1, state.maxR + 2);
-  const c0 = Math.max(0, state.minC - 2);
-  const c1 = Math.min(BOARD_SIZE - 1, state.maxC + 2);
+  const count = state.activeCount;
+  const active = state.activeCells;
 
-  for (let r = r0; r <= r1; r++) {
-    const off = r * BOARD_SIZE;
-    for (let c = c0; c <= c1; c++) {
-      const idx = off + c;
-      if (
-        state.board[idx] === 0 &&
-        state.neighbors[idx] > 0 &&
-        (flags[idx] & flagMask) !== 0
-      ) {
-        return idx;
-      }
+  for (let i = 0; i < count; i++) {
+    const idx = active[i];
+    if ((flags[idx] & flagMask) !== 0) {
+      return idx;
     }
   }
   return -1;
@@ -835,26 +802,16 @@ function findAnyFlagCell(
 
 function countFlagCells(state: SearchState, player: Player, flagMask: number): number {
   const flags = player === 1 ? state.flags1 : state.flags2;
-  const r0 = Math.max(0, state.minR - 2);
-  const r1 = Math.min(BOARD_SIZE - 1, state.maxR + 2);
-  const c0 = Math.max(0, state.minC - 2);
-  const c1 = Math.min(BOARD_SIZE - 1, state.maxC + 2);
+  const count = state.activeCount;
+  const active = state.activeCells;
 
-  let count = 0;
-  for (let r = r0; r <= r1; r++) {
-    const off = r * BOARD_SIZE;
-    for (let c = c0; c <= c1; c++) {
-      const idx = off + c;
-      if (
-        state.board[idx] === 0 &&
-        state.neighbors[idx] > 0 &&
-        (flags[idx] & flagMask) !== 0
-      ) {
-        count++;
-      }
+  let found = 0;
+  for (let i = 0; i < count; i++) {
+    if ((flags[active[i]] & flagMask) !== 0) {
+      found++;
     }
   }
-  return count;
+  return found;
 }
 
 /**
@@ -914,11 +871,8 @@ function evaluateStatic(
   const oppScores = playerToMove === 1 ? state.scores2 : state.scores1;
   const myFlags = playerToMove === 1 ? state.flags1 : state.flags2;
   const oppFlags = playerToMove === 1 ? state.flags2 : state.flags1;
-
-  const r0 = Math.max(0, state.minR - 2);
-  const r1 = Math.min(BOARD_SIZE - 1, state.maxR + 2);
-  const c0 = Math.max(0, state.minC - 2);
-  const c1 = Math.min(BOARD_SIZE - 1, state.maxC + 2);
+  const active = state.activeCells;
+  const count = state.activeCount;
 
   let myBest = 0;
   let mySecond = 0;
@@ -938,50 +892,45 @@ function evaluateStatic(
   let oppClosedFours = 0;
   let oppOpenTwos = 0;
 
-  for (let r = r0; r <= r1; r++) {
-    const off = r * BOARD_SIZE;
-    for (let c = c0; c <= c1; c++) {
-      const idx = off + c;
-      if (state.board[idx] !== 0 || state.neighbors[idx] === 0) continue;
+  for (let i = 0; i < count; i++) {
+    const idx = active[i];
+    const mf = myFlags[idx];
+    const of = oppFlags[idx];
 
-      const mf = myFlags[idx];
-      const of = oppFlags[idx];
+    // Immediate 5-in-a-row threat on the side to move wins instantly
+    if ((mf & FLAG_FIVE) !== 0) return SCORE_FIVE - 10;
+    if ((of & FLAG_FIVE) !== 0) return -(SCORE_FIVE - 50);
 
-      // Immediate 5-in-a-row threat on the side to move wins instantly
-      if ((mf & FLAG_FIVE) !== 0) return SCORE_FIVE - 10;
-      if ((of & FLAG_FIVE) !== 0) return -(SCORE_FIVE - 50);
+    const ms = myScores[idx];
+    const os = oppScores[idx];
 
-      const ms = myScores[idx];
-      const os = oppScores[idx];
-
-      if (ms > myBest) {
-        mySecond = myBest;
-        myBest = ms;
-      } else if (ms > mySecond) {
-        mySecond = ms;
-      }
-      if (ms >= SCORE_CLOSED_THREE) mySum += ms;
-
-      if (os > oppBest) {
-        oppSecond = oppBest;
-        oppBest = os;
-      } else if (os > oppSecond) {
-        oppSecond = os;
-      }
-      if (os >= SCORE_CLOSED_THREE) oppSum += os;
-
-      if ((mf & KILLER_FOUR_MASK) !== 0) myKiller = true;
-      if ((mf & FLAG_DOUBLE_OPEN_THREE) !== 0) myDoubleThree = true;
-      if ((mf & FLAG_OPEN_THREE) !== 0) myOpenThrees++;
-      if ((mf & FLAG_CLOSED_FOUR) !== 0) myClosedFours++;
-      if ((mf & FLAG_OPEN_TWO) !== 0) myOpenTwos++;
-
-      if ((of & KILLER_FOUR_MASK) !== 0) oppKiller = true;
-      if ((of & FLAG_DOUBLE_OPEN_THREE) !== 0) oppDoubleThree = true;
-      if ((of & FLAG_OPEN_THREE) !== 0) oppOpenThrees++;
-      if ((of & FLAG_CLOSED_FOUR) !== 0) oppClosedFours++;
-      if ((of & FLAG_OPEN_TWO) !== 0) oppOpenTwos++;
+    if (ms > myBest) {
+      mySecond = myBest;
+      myBest = ms;
+    } else if (ms > mySecond) {
+      mySecond = ms;
     }
+    if (ms >= SCORE_CLOSED_THREE) mySum += ms;
+
+    if (os > oppBest) {
+      oppSecond = oppBest;
+      oppBest = os;
+    } else if (os > oppSecond) {
+      oppSecond = os;
+    }
+    if (os >= SCORE_CLOSED_THREE) oppSum += os;
+
+    if ((mf & KILLER_FOUR_MASK) !== 0) myKiller = true;
+    if ((mf & FLAG_DOUBLE_OPEN_THREE) !== 0) myDoubleThree = true;
+    if ((mf & FLAG_OPEN_THREE) !== 0) myOpenThrees++;
+    if ((mf & FLAG_CLOSED_FOUR) !== 0) myClosedFours++;
+    if ((mf & FLAG_OPEN_TWO) !== 0) myOpenTwos++;
+
+    if ((of & KILLER_FOUR_MASK) !== 0) oppKiller = true;
+    if ((of & FLAG_DOUBLE_OPEN_THREE) !== 0) oppDoubleThree = true;
+    if ((of & FLAG_OPEN_THREE) !== 0) oppOpenThrees++;
+    if ((of & FLAG_CLOSED_FOUR) !== 0) oppClosedFours++;
+    if ((of & FLAG_OPEN_TWO) !== 0) oppOpenTwos++;
   }
 
   // Because it is `playerToMove`'s turn, an unblocked killer threat for `my`
@@ -1005,12 +954,13 @@ function evaluateStatic(
     return -(SCORE_DOUBLE_OPEN_THREE * 6.0 * Math.max(baseDefWeight, 1.5) + oppBest);
   }
 
-  // Apply 1.5x fork-defense bonus whenever opponent has an OPEN_THREE or BROKEN_THREE.
-  // In quiet positions (no active open-three or fork), keep offense & defense balanced
-  // so the bot seizes the initiative and constructs winning forks instead of playing passively.
+  // Defend against Black's first-move advantage with 1.35x-1.5x weight on threats/forks.
+  // Against OPEN_THREE / BROKEN_THREE (`_X_XX_`, `_XX_X_`), always enforce 1.5x.
   const hasOppOpenThree = oppOpenThrees > 0;
   const effDefWeight = hasOppOpenThree
     ? Math.max(baseDefWeight, 1.5)
+    : playerToMove === 2
+    ? Math.min(Math.max(baseDefWeight, 1.35), 1.38)
     : Math.min(baseDefWeight, 1.12);
 
   // Extra penalty for leaving an OPEN_THREE / BROKEN_THREE alive for the opponent
@@ -1070,23 +1020,14 @@ function searchVCF(
 
   const myFlags = attacker === 1 ? state.flags1 : state.flags2;
   const myScores = attacker === 1 ? state.scores1 : state.scores2;
-  const r0 = Math.max(0, state.minR - 2);
-  const r1 = Math.min(BOARD_SIZE - 1, state.maxR + 2);
-  const c0 = Math.max(0, state.minC - 2);
-  const c1 = Math.min(BOARD_SIZE - 1, state.maxC + 2);
+  const active = state.activeCells;
+  const count = state.activeCount;
 
   const forcing: Array<{ idx: number; score: number }> = [];
-  for (let r = r0; r <= r1; r++) {
-    const off = r * BOARD_SIZE;
-    for (let c = c0; c <= c1; c++) {
-      const idx = off + c;
-      if (
-        state.board[idx] === 0 &&
-        state.neighbors[idx] > 0 &&
-        (myFlags[idx] & FLAG_CLOSED_FOUR) !== 0
-      ) {
-        forcing.push({ idx, score: myScores[idx] });
-      }
+  for (let i = 0; i < count; i++) {
+    const idx = active[i];
+    if ((myFlags[idx] & FLAG_CLOSED_FOUR) !== 0) {
+      forcing.push({ idx, score: myScores[idx] });
     }
   }
 
@@ -1318,23 +1259,13 @@ function pickOpeningMove(
   board: Int8Array,
   stoneCount: number
 ): { row: number; col: number } | null {
+  // Empty 50x50 board: always take exact center
   if (stoneCount === 0) {
-    const centerChoices: ReadonlyArray<readonly [number, number]> = [
-      [25, 25],
-      [24, 24],
-      [24, 25],
-      [24, 26],
-      [25, 24],
-      [25, 26],
-      [26, 24],
-      [26, 25],
-      [26, 26],
-    ];
-    const [row, col] =
-      centerChoices[Math.floor(Math.random() * centerChoices.length)];
-    return { row, col };
+    return { row: 25, col: 25 };
   }
 
+  // After Black plays first: respond strictly within radius 1-2 (diagonal or direct contact,
+  // biased toward center space so the Bot immediately contests the board).
   if (stoneCount === 1) {
     let sr = 25;
     let sc = 25;
@@ -1390,9 +1321,9 @@ function pickOpeningMove(
 
     const r = Math.random();
     let pool = diag;
-    if (r < 0.5 && diag.length > 0) {
+    if (r < 0.6 && diag.length > 0) {
       pool = diag;
-    } else if (r < 0.85 && adj.length > 0) {
+    } else if (r < 0.9 && adj.length > 0) {
       pool = adj;
     } else if (knight.length > 0) {
       pool = knight;
@@ -1403,11 +1334,11 @@ function pickOpeningMove(
     if (pool.length > 1) {
       pool.sort(
         (a, b) =>
-          Math.abs(a.row - 24.5) +
-          Math.abs(a.col - 24.5) -
-          (Math.abs(b.row - 24.5) + Math.abs(b.col - 24.5))
+          Math.abs(a.row - 25) +
+          Math.abs(a.col - 25) -
+          (Math.abs(b.row - 25) + Math.abs(b.col - 25))
       );
-      const topPool = pool.slice(0, Math.max(2, Math.min(4, pool.length)));
+      const topPool = pool.slice(0, Math.min(2, pool.length));
       return topPool[Math.floor(Math.random() * topPool.length)];
     }
     if (pool.length === 1) return pool[0];
@@ -1461,16 +1392,19 @@ export function computeBotMove(
     return idxToMove(oppWin);
   }
 
-  // Base defensive multiplier (`1.4x` for ordering, `1.5x` when opponent has OPEN_THREE/BROKEN_THREE/fork)
+  // Base defensive multiplier (`1.35x-1.4x`, upgraded to `1.5x` on fork / OPEN_THREE / BROKEN_THREE)
   const defenseWeight =
     difficulty === 'easy'
       ? 0.75
       : difficulty === 'hard'
       ? 1.25
-      : 1.4;
+      : botPlayer === 2
+      ? 1.4
+      : 1.35;
 
   const isUnbeatable = difficulty === 'unbeatable';
-  const rootWidth = isUnbeatable ? 18 : difficulty === 'extreme' ? 14 : 12;
+  // Top 12-16 candidates per level for crisp 50x50 sparse search
+  const rootWidth = isUnbeatable ? 16 : difficulty === 'extreme' ? 14 : 12;
 
   const { moves: rootMoves } = generateOrderedMoves(
     state,
@@ -1631,11 +1565,11 @@ export function computeBotMove(
     const beta = Infinity;
     const innerWidth = isUnbeatable
       ? depth >= 5
-        ? 14
-        : 16
+        ? 12
+        : 14
       : depth >= 4
       ? 12
-      : 14;
+      : 12;
     const maxExt = isUnbeatable ? 2 : 1;
 
     for (let i = 0; i < searchOrder.length; i++) {
