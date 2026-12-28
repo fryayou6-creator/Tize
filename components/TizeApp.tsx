@@ -26,10 +26,13 @@ import {
   playWinSound,
 } from '@/lib/sound';
 import {
+  clearActiveBotMatch,
+  loadActiveBotMatch,
   loadBalance,
   loadHistory,
   loadPreferences,
   loadWalletRequests,
+  saveActiveBotMatch,
   saveBalance,
   saveHistory,
   savePreferences,
@@ -48,6 +51,8 @@ import {
   fetchProfileById,
   fetchProfilesByIds,
   fetchSupabaseRoomByCode,
+  forfeitSupabaseRoom,
+  forfeitSupabaseRoomKeepalive,
   settleSupabaseRoom,
   joinSupabaseRoom,
   loadOrCreateProfile,
@@ -205,6 +210,12 @@ export default function TizeApp() {
   const pendingHostRoomRef = useRef<SupabaseRoom | null>(pendingHostRoom);
   const finishCalledForRoomRef = useRef<string | null>(null);
   const betBotSettledRef = useRef<boolean>(false);
+  const botRecoveryStartedRef = useRef<boolean>(false);
+  const accessTokenRef = useRef<string | null>(null);
+  const screenRef = useRef<ScreenView>(screen);
+  const modeRef = useRef<GameMode>(mode);
+  const stakeRef = useRef<number>(stake);
+  const [forfeitBusy, setForfeitBusy] = useState(false);
 
   // Authoritative balance: Supabase profile balance when signed in; 0 when signed out (no guest demo balance)
   const displayBalance = profile ? profile.balance : 0;
@@ -220,6 +231,9 @@ export default function TizeApp() {
     showPublicChallengeModalRef.current = showPublicChallengeModal;
     publicJoinedRoomRef.current = publicJoinedRoom;
     pendingHostRoomRef.current = pendingHostRoom;
+    screenRef.current = screen;
+    modeRef.current = mode;
+    stakeRef.current = stake;
   }, [
     board,
     outcome,
@@ -231,6 +245,9 @@ export default function TizeApp() {
     showPublicChallengeModal,
     publicJoinedRoom,
     pendingHostRoom,
+    screen,
+    mode,
+    stake,
   ]);
 
   // Load usernames & avatar_url from public.profiles for active room, joined public challenge, pending host room, and incoming public challenges
@@ -356,6 +373,7 @@ export default function TizeApp() {
 
     const syncSession = async () => {
       const { data } = await supabase!.auth.getSession();
+      accessTokenRef.current = data.session?.access_token ?? null;
       const user = data.session?.user;
       if (!active || !user) return;
       const fallbackName =
@@ -384,6 +402,7 @@ export default function TizeApp() {
     void syncSession();
 
     const { data: authSub } = supabase.auth.onAuthStateChange((_event, session) => {
+      accessTokenRef.current = session?.access_token ?? null;
       const user = session?.user;
       if (!user) {
         setProfile(null);
@@ -482,7 +501,7 @@ export default function TizeApp() {
       movesCount: number,
       roomSnapshot?: SupabaseRoom | null,
       triggerServerFinish?: boolean,
-      reason?: 'five_in_a_row' | 'timeout' | 'draw',
+      reason?: 'five_in_a_row' | 'timeout' | 'draw' | 'forfeit',
       beforeFinishPromise?: Promise<{ ok: boolean; error?: string }>
     ) => {
       if (outcomeRef.current) return;
@@ -490,7 +509,7 @@ export default function TizeApp() {
       const isOnline = matchMode === 'bet_online';
       const isBetting = matchMode === 'bet_bot' || isOnline;
       const breakdown = computeBetBreakdown(matchStake, isOnline);
-      const resolvedReason: 'five_in_a_row' | 'timeout' | 'draw' =
+      const resolvedReason: 'five_in_a_row' | 'timeout' | 'draw' | 'forfeit' =
         winner === 'draw' ? 'draw' : reason ?? 'five_in_a_row';
 
       // It is mathematically impossible to align 5 pieces in fewer than 9 total moves
@@ -581,6 +600,8 @@ export default function TizeApp() {
                   }`
                 );
               } else {
+                // Only clear tize_active_bot_match AFTER DB confirms settlement
+                clearActiveBotMatch();
                 const returnedBalance = parseRpcBalance(rpcData);
                 if (returnedBalance !== null) {
                   setProfile((prev) =>
@@ -601,6 +622,8 @@ export default function TizeApp() {
             showErrorToast(`Erè Supabase: ${message}`);
           }
         }
+      } else if (matchMode === 'bet_bot' && winner === 'draw') {
+        clearActiveBotMatch();
       }
 
       const nextOutcome: MatchOutcome = {
@@ -681,7 +704,7 @@ export default function TizeApp() {
               winnerId,
               winnerUsername,
               movesCount,
-              resolvedReason
+              resolvedReason === 'forfeit' ? 'timeout' : resolvedReason
             );
             if (!rpcRes.ok) {
               finishCalledForRoomRef.current = null;
@@ -829,6 +852,13 @@ export default function TizeApp() {
 
       playClickSound(prefsRef.current.soundEnabled);
       betBotSettledRef.current = false;
+
+      // Record active Bot Enbatab match immediately so leaving/refreshing/switching tabs forfeits the stake
+      saveActiveBotMatch({
+        stake: betAmount,
+        startedAt: Date.now(),
+        status: 'playing',
+      });
 
       // Do NOT deduct locally or from profile.balance upfront:
       // settle_bet_bot_match(p_stake, p_won) settles the exact balance once when the match ends.
@@ -1804,7 +1834,7 @@ export default function TizeApp() {
           return;
         }
 
-        // Server finished state (supports both 5-in-a-row and server-validated 45s timeout)
+        // Server finished state (supports 5-in-a-row, 45s timeout, AND instant forfeit even at 0 moves)
         const hasValidWinnerId = Boolean(
           safeRoom.winner_id &&
             (safeRoom.winner_id === safeRoom.host_id ||
@@ -1816,18 +1846,19 @@ export default function TizeApp() {
         if (
           safeRoom.status === 'finished' &&
           !outcomeRef.current &&
-          ((hasValidWinnerId && safeRoom.moves.length >= 1) || isFullBoardDraw)
+          (hasValidWinnerId || isFullBoardDraw)
         ) {
           const remoteWinner: Player | 'draw' = isFullBoardDraw
             ? 'draw'
             : safeRoom.winner_id === safeRoom.host_id
             ? 1
             : 2;
-          const finishReason: 'five_in_a_row' | 'timeout' | 'draw' = isFullBoardDraw
-            ? 'draw'
-            : movesWin
-            ? 'five_in_a_row'
-            : 'timeout';
+          const finishReason: 'five_in_a_row' | 'timeout' | 'draw' | 'forfeit' =
+            isFullBoardDraw
+              ? 'draw'
+              : movesWin
+              ? 'five_in_a_row'
+              : 'forfeit';
           void recordMatchAndSettle(
             remoteWinner,
             movesWin?.line ?? [],
@@ -2110,22 +2141,37 @@ export default function TizeApp() {
     setCurrentPlayer(nextMoves.length % 2 === 0 ? 1 : 2);
   };
 
-  const settleBetBotForfeitIfNeeded = useCallback(async () => {
-    const currProfile = profileRef.current;
-    if (
-      mode === 'bet_bot' &&
-      !outcomeRef.current &&
-      stake >= 250 &&
-      supabase &&
-      currProfile &&
-      !betBotSettledRef.current
-    ) {
+  const settleBetBotForfeitIfNeeded = useCallback(
+    async (
+      stakeOverride?: number,
+      showAbandonNotice = false
+    ): Promise<boolean> => {
+      const currProfile = profileRef.current;
+      const savedBot = loadActiveBotMatch();
+      const targetStake = stakeOverride ?? (modeRef.current === 'bet_bot' ? stakeRef.current : savedBot?.stake ?? 0);
+
+      if (
+        targetStake < 250 ||
+        !supabase ||
+        !currProfile ||
+        betBotSettledRef.current
+      ) {
+        return false;
+      }
+
+      // Immediately mark as lost in localStorage before calling RPC (no refund possible)
+      saveActiveBotMatch({
+        stake: targetStake,
+        startedAt: savedBot?.startedAt ?? Date.now(),
+        status: 'lost',
+      });
+
       betBotSettledRef.current = true;
       try {
         const { data: rpcData, error: rpcError } = await supabase.rpc(
           'settle_bet_bot_match',
           {
-            p_stake: stake,
+            p_stake: targetStake,
             p_won: false,
           }
         );
@@ -2137,40 +2183,223 @@ export default function TizeApp() {
               rpcError.message || 'Nou pa rive anrejistre abandòn pari kont bot la.'
             }`
           );
-        } else {
-          const returnedBalance = parseRpcBalance(rpcData);
-          if (returnedBalance !== null) {
-            setProfile((prev) =>
-              prev ? { ...prev, balance: returnedBalance } : prev
-            );
-          }
-          await refreshProfileAndTransactions(currProfile.id, currProfile.email);
+          return false;
         }
+
+        // Only clear tize_active_bot_match AFTER DB confirms the loss
+        clearActiveBotMatch();
+        const returnedBalance = parseRpcBalance(rpcData);
+        if (returnedBalance !== null) {
+          setProfile((prev) =>
+            prev ? { ...prev, balance: returnedBalance } : prev
+          );
+        }
+        await refreshProfileAndTransactions(currProfile.id, currProfile.email);
+        if (showAbandonNotice) {
+          showErrorToast('Ou te kite pati a kont Bot la. Ou pèdi miz ou a.');
+        }
+        return true;
       } catch (err) {
         betBotSettledRef.current = false;
         console.error('[Tizè bet_bot forfeit] Unexpected exception:', err);
         const message =
           err instanceof Error ? err.message : 'Erè enkoni sou sèvè a.';
         showErrorToast(`Erè Supabase: ${message}`);
+        return false;
       }
-    }
-  }, [mode, stake, refreshProfileAndTransactions, showErrorToast]);
+    },
+    [refreshProfileAndTransactions, showErrorToast]
+  );
 
-  const executeRestart = () => {
-    void settleBetBotForfeitIfNeeded();
+  // Startup recovery: if tize_active_bot_match survived from an abandoned/crashed session,
+  // apply the loss (NEVER refund), clear localStorage only after DB confirms, and warn the player.
+  useEffect(() => {
+    if (!hydrated || !profile || botRecoveryStartedRef.current) return;
+    const saved = loadActiveBotMatch();
+    if (!saved) return;
+    if (saved.status !== 'playing' && saved.status !== 'lost') return;
+    // Do not interrupt an actively running bot match in this same mount
+    if (screenRef.current === 'playing' && modeRef.current === 'bet_bot' && !outcomeRef.current) {
+      return;
+    }
+
+    botRecoveryStartedRef.current = true;
+    void settleBetBotForfeitIfNeeded(saved.stake, true).then((settled) => {
+      if (!settled) {
+        // Allow retry on next mount/reload if transient failure occurred
+        botRecoveryStartedRef.current = false;
+      }
+    });
+  }, [hydrated, profile, settleBetBotForfeitIfNeeded]);
+
+  // Anti-cheat / anti-abandon lifecycle guards:
+  // - Online PvP (playing): fire atomic/idempotent forfeit_room keepalive on pagehide / beforeunload.
+  // - Bot Enbatab (playing): mark tize_active_bot_match as 'lost' on pagehide / beforeunload,
+  //   and immediately forfeit on visibilitychange (document.hidden === true).
+  useEffect(() => {
+    const handleTabHidden = () => {
+      if (document.hidden !== true) return;
+      if (
+        screenRef.current !== 'playing' ||
+        modeRef.current !== 'bet_bot' ||
+        outcomeRef.current ||
+        betBotSettledRef.current
+      ) {
+        return;
+      }
+      const activeStake = stakeRef.current;
+      if (activeStake < 250) return;
+
+      const existing = loadActiveBotMatch();
+      saveActiveBotMatch({
+        stake: activeStake,
+        startedAt: existing?.startedAt ?? Date.now(),
+        status: 'lost',
+      });
+
+      clearBotTimer();
+      outcomeRef.current = {
+        winner: 2,
+        winLine: [],
+        playerWon: false,
+        reason: 'forfeit',
+        stake: activeStake,
+        pot: activeStake * 2,
+        fee: 0,
+        netChange: -activeStake,
+        payout: 0,
+      };
+      setOutcome(outcomeRef.current);
+      setShowResultModal(true);
+      void settleBetBotForfeitIfNeeded(activeStake, true);
+    };
+
+    const handlePageExit = () => {
+      // 1) Active Online PvP room -> atomic idempotent keepalive RPC forfeit_room
+      const roomSnap = activeRoomRef.current;
+      if (
+        screenRef.current === 'playing' &&
+        modeRef.current === 'bet_online' &&
+        roomSnap?.id &&
+        roomSnap.status === 'playing' &&
+        !outcomeRef.current
+      ) {
+        forfeitSupabaseRoomKeepalive(roomSnap.id, accessTokenRef.current);
+      }
+
+      // 2) Active Bot Enbatab match -> mark 'lost' in localStorage so startup strictly deducts ONCE
+      //    (never double-deducting on reload since settle_bet_bot_match has no match_id param).
+      if (
+        screenRef.current === 'playing' &&
+        modeRef.current === 'bet_bot' &&
+        !outcomeRef.current &&
+        !betBotSettledRef.current &&
+        stakeRef.current >= 250
+      ) {
+        const existing = loadActiveBotMatch();
+        saveActiveBotMatch({
+          stake: stakeRef.current,
+          startedAt: existing?.startedAt ?? Date.now(),
+          status: 'lost',
+        });
+      }
+    };
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      const hasActiveOnline =
+        screenRef.current === 'playing' &&
+        modeRef.current === 'bet_online' &&
+        activeRoomRef.current?.status === 'playing' &&
+        !outcomeRef.current;
+      const hasActiveBot =
+        screenRef.current === 'playing' &&
+        modeRef.current === 'bet_bot' &&
+        !outcomeRef.current &&
+        !betBotSettledRef.current &&
+        stakeRef.current >= 250;
+
+      if (hasActiveOnline || hasActiveBot) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleTabHidden);
+    window.addEventListener('pagehide', handlePageExit);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', handleTabHidden);
+      window.removeEventListener('pagehide', handlePageExit);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [clearBotTimer, settleBetBotForfeitIfNeeded]);
+
+  const forfeitActiveOnlineRoomIfNeeded = useCallback(async (): Promise<boolean> => {
+    const roomSnap = activeRoomRef.current;
+    const currProfile = profileRef.current;
+    if (
+      modeRef.current !== 'bet_online' ||
+      !roomSnap?.id ||
+      roomSnap.status !== 'playing' ||
+      outcomeRef.current
+    ) {
+      return true;
+    }
+
+    setForfeitBusy(true);
+    const res = await forfeitSupabaseRoom(roomSnap.id);
+    setForfeitBusy(false);
+
+    if (!res.ok) {
+      showErrorToast(
+        res.error || 'Nou pa rive anrejistre abandòn pati a sou sèvè a.'
+      );
+      return false;
+    }
+
+    if (typeof res.newBalance === 'number') {
+      setProfile((prev) =>
+        prev ? { ...prev, balance: res.newBalance! } : prev
+      );
+    }
+    if (currProfile) {
+      await refreshProfileAndTransactions(currProfile.id, currProfile.email);
+    }
+    return true;
+  }, [refreshProfileAndTransactions, showErrorToast]);
+
+  const executeRestart = async () => {
+    if (modeRef.current === 'bet_online' && !outcomeRef.current) {
+      const ok = await forfeitActiveOnlineRoomIfNeeded();
+      if (!ok) return;
+    } else if (modeRef.current === 'bet_bot' && !outcomeRef.current) {
+      setForfeitBusy(true);
+      await settleBetBotForfeitIfNeeded(stakeRef.current, true);
+      setForfeitBusy(false);
+    }
+
     setConfirmLeave(null);
     if (mode === 'bet_bot') {
       setShowBetBotModal(true);
     } else if (mode === 'bet_online') {
       setActiveRoom(null);
+      setScreen('menu');
       setShowOnlineModal(true);
     } else {
       resetBoardState();
     }
   };
 
-  const executeGoMenu = () => {
-    void settleBetBotForfeitIfNeeded();
+  const executeGoMenu = async () => {
+    if (modeRef.current === 'bet_online' && !outcomeRef.current) {
+      const ok = await forfeitActiveOnlineRoomIfNeeded();
+      if (!ok) return;
+    } else if (modeRef.current === 'bet_bot' && !outcomeRef.current) {
+      setForfeitBusy(true);
+      await settleBetBotForfeitIfNeeded(stakeRef.current, true);
+      setForfeitBusy(false);
+    }
+
     clearBotTimer();
     setConfirmLeave(null);
     setShowResultModal(false);
@@ -2847,6 +3076,7 @@ export default function TizeApp() {
         outcome &&
         (mode !== 'bet_online' ||
           outcome.winner === 'draw' ||
+          outcome.reason === 'forfeit' ||
           (outcome.reason === 'timeout' && moves.length >= 1) ||
           moves.length >= 9) && (
           <ResultModal
@@ -2857,7 +3087,7 @@ export default function TizeApp() {
             guestProfile={mode === 'bet_online' ? guestProfileBadge : null}
             onPlayAgain={handlePlayAgainFromResult}
             onInspectBoard={() => setShowResultModal(false)}
-            onMainMenu={executeGoMenu}
+            onMainMenu={() => void executeGoMenu()}
           />
         )}
 
@@ -2867,7 +3097,7 @@ export default function TizeApp() {
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
           role="dialog"
           aria-modal="true"
-          onClick={() => setConfirmLeave(null)}
+          onClick={forfeitBusy ? undefined : () => setConfirmLeave(null)}
         >
           <motion.div
             initial={{ opacity: 0, scale: 0.96 }}
@@ -2877,28 +3107,32 @@ export default function TizeApp() {
             className="w-full max-w-sm rounded-2xl bg-[#141418] border border-white/10 p-6 shadow-2xl"
           >
             <h3 className="font-display text-lg font-bold text-white">
-              Pati pari a poko fini
+              Kite / Sòti nan pati a
             </h3>
             <p className="mt-2 text-sm text-[#a1a1aa] leading-relaxed">
-              Si ou kite pati sa a kounye a, ou ap pèdi miz {formatHTG(stake)} ou te mete a.
-              Èske ou vle kontinye?
+              Si ou sòti, ou ap pèdi pati a otomatikman (miz {formatHTG(stake)}). Èske ou vle kontinye?
             </p>
             <div className="mt-5 grid grid-cols-2 gap-3">
               <button
                 type="button"
+                disabled={forfeitBusy}
                 onClick={() => setConfirmLeave(null)}
-                className="h-11 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/10 text-sm font-semibold text-white transition"
+                className="h-11 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/10 text-sm font-semibold text-white disabled:opacity-50 transition"
               >
                 Rete nan pati a
               </button>
               <button
                 type="button"
+                disabled={forfeitBusy}
                 onClick={() =>
-                  confirmLeave.action === 'restart' ? executeRestart() : executeGoMenu()
+                  void (confirmLeave.action === 'restart'
+                    ? executeRestart()
+                    : executeGoMenu())
                 }
-                className="h-11 rounded-xl bg-[#e50914] hover:bg-[#cc0812] text-sm font-bold text-white transition"
+                className="h-11 flex items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] disabled:opacity-50 text-sm font-bold text-white transition"
               >
-                Wi, kite li
+                {forfeitBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+                <span>Wi, sòti</span>
               </button>
             </div>
           </motion.div>

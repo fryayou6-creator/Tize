@@ -1,7 +1,12 @@
 'use client';
 
 import { computeBetBreakdown } from './gomoku-core';
-import { supabase, SUPABASE_MISSING_CONFIG_MSG } from './supabase';
+import {
+  supabase,
+  supabaseAnonKey,
+  supabaseUrl,
+  SUPABASE_MISSING_CONFIG_MSG,
+} from './supabase';
 import {
   INITIAL_BALANCE,
   MIN_BET,
@@ -1223,6 +1228,95 @@ export async function settleSupabaseRoom(
   }
 
   return { ok: true };
+}
+
+export async function forfeitSupabaseRoom(roomId: string): Promise<{
+  ok: boolean;
+  alreadyFinished?: boolean;
+  winnerId?: string | null;
+  winnerUsername?: string | null;
+  payout?: number | null;
+  finishedAt?: string | null;
+  newBalance?: number | null;
+  error?: string;
+}> {
+  if (!supabase) return { ok: false, error: SUPABASE_MISSING_CONFIG_MSG };
+  if (!roomId) return { ok: false, error: 'ID chanm nan manke.' };
+
+  const { data, error } = await supabase.rpc('forfeit_room', {
+    p_room_id: roomId,
+  });
+
+  if (error) {
+    console.error('[Tizè forfeit_room] Erè RPC:', error);
+    return {
+      ok: false,
+      error: formatRoomRpcError(
+        error,
+        'forfeit_room',
+        error.message || 'Nou pa rive anrejistre abandòn pati a sou sèvè a.'
+      ),
+    };
+  }
+
+  if (data && typeof data === 'object') {
+    const rec = data as Record<string, unknown>;
+    if (rec.ok === false) {
+      const msg =
+        typeof rec.error === 'string' && rec.error.trim().length > 0
+          ? rec.error.trim()
+          : 'Nou pa rive anrejistre abandòn pati a sou sèvè a.';
+      console.error('[Tizè forfeit_room] Refize pa sèvè a:', rec);
+      return { ok: false, error: msg };
+    }
+
+    const payoutVal =
+      extractRpcNumber(rec.payout) ?? extractRpcNumber(rec.winner_payout);
+
+    return {
+      ok: true,
+      alreadyFinished: rec.status === 'already_finished',
+      winnerId: typeof rec.winner_id === 'string' ? rec.winner_id : null,
+      winnerUsername:
+        typeof rec.winner_username === 'string' ? rec.winner_username : null,
+      payout: payoutVal,
+      finishedAt:
+        typeof rec.finished_at === 'string' && rec.finished_at.trim().length > 0
+          ? rec.finished_at.trim()
+          : null,
+      newBalance: extractRpcNumber(rec.new_balance ?? rec.balance),
+    };
+  }
+
+  return { ok: true };
+}
+
+// Fire-and-forget keepalive call for pagehide / beforeunload on active online matches.
+// Safe to call even if opponent also finishes simultaneously because forfeit_room is atomic & idempotent.
+export function forfeitSupabaseRoomKeepalive(
+  roomId: string,
+  accessToken: string | null
+): void {
+  if (!roomId || !accessToken || !supabaseUrl || !supabaseAnonKey) return;
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return;
+
+  try {
+    const endpoint = `${supabaseUrl.replace(/\/$/, '')}/rest/v1/rpc/forfeit_room`;
+    void fetch(endpoint, {
+      method: 'POST',
+      keepalive: true,
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: supabaseAnonKey,
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ p_room_id: roomId }),
+    }).catch(() => {
+      // Ignore network abort during page teardown
+    });
+  } catch {
+    // Ignore teardown exceptions
+  }
 }
 
 export function subscribeToSupabaseRoom(

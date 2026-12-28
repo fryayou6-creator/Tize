@@ -1011,6 +1011,138 @@ $$;
 revoke execute on function public.finish_match(uuid, uuid, text) from public, anon;
 grant execute on function public.finish_match(uuid, uuid, text) to authenticated;
 
+-- 7c. RPC: forfeit_room(p_room_id)
+-- Anti-abandone pou pati anliy (Defi Piblik & Pati Prive, status = 'playing'):
+--   - Jwè ki rele fonksyon an pèdi pa forfè.
+--   - Lòt jwè a pran viktwa a + pòt la (90%) imedyatman, yon sèl fwa sèlman.
+create or replace function public.forfeit_room(p_room_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_room public.rooms%rowtype;
+  v_winner_id uuid;
+  v_winner_username text;
+  v_pot integer;
+  v_fee integer;
+  v_payout integer;
+  v_finished_at timestamptz := now();
+  v_caller_balance integer;
+begin
+  if v_uid is null then
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Ou dwe konekte pou abandone pati sa a.'
+    );
+  end if;
+
+  select * into v_room
+  from public.rooms
+  where id = p_room_id
+  for update;
+
+  if not found then
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Chanm nan pa egziste.'
+    );
+  end if;
+
+  if v_uid is distinct from v_room.host_id and v_uid is distinct from v_room.guest_id then
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Ou pa gen otorizasyon pou abandone chanm sa a.'
+    );
+  end if;
+
+  if v_room.status = 'finished' then
+    select balance into v_caller_balance from public.profiles where id = v_uid;
+    return jsonb_build_object(
+      'ok', true,
+      'status', 'already_finished',
+      'winner_id', v_room.winner_id,
+      'winner_username', v_room.winner_username,
+      'winner_payout', v_room.winner_payout,
+      'payout', coalesce(nullif(v_room.payout, 0), v_room.winner_payout),
+      'finished_at', v_room.finished_at,
+      'new_balance', v_caller_balance
+    );
+  end if;
+
+  if v_room.status <> 'playing' or v_room.guest_id is null or v_room.guest_id = v_room.host_id then
+    return jsonb_build_object(
+      'ok', false,
+      'error', 'Chanm sa a pa an kou. Sèvi ak bouton anile a.'
+    );
+  end if;
+
+  if v_uid = v_room.host_id then
+    v_winner_id := v_room.guest_id;
+    v_winner_username := coalesce(nullif(trim(v_room.guest_username), ''), 'Wouj');
+  else
+    v_winner_id := v_room.host_id;
+    v_winner_username := coalesce(nullif(trim(v_room.host_username), ''), 'Nwa');
+  end if;
+
+  v_pot := v_room.stake * 2;
+  v_fee := round(v_pot * 0.10);
+  v_payout := v_pot - v_fee;
+
+  update public.rooms
+  set status = 'finished',
+      winner_id = v_winner_id,
+      winner_username = v_winner_username,
+      pot = v_pot,
+      fee = v_fee,
+      winner_payout = v_payout,
+      payout = v_payout,
+      finished_at = v_finished_at,
+      updated_at = v_finished_at
+  where id = p_room_id
+    and status = 'playing';
+
+  if not found then
+    select balance into v_caller_balance from public.profiles where id = v_uid;
+    return jsonb_build_object(
+      'ok', true,
+      'status', 'already_finished',
+      'winner_id', v_room.winner_id,
+      'winner_username', v_room.winner_username,
+      'winner_payout', v_room.winner_payout,
+      'payout', coalesce(nullif(v_room.payout, 0), v_room.winner_payout),
+      'finished_at', v_room.finished_at,
+      'new_balance', v_caller_balance
+    );
+  end if;
+
+  update public.profiles
+  set balance = balance + v_payout
+  where id = v_winner_id;
+
+  select balance into v_caller_balance from public.profiles where id = v_uid;
+
+  return jsonb_build_object(
+    'ok', true,
+    'status', 'finished',
+    'reason', 'forfeit',
+    'winner_id', v_winner_id,
+    'winner_username', v_winner_username,
+    'pot', v_pot,
+    'fee', v_fee,
+    'winner_payout', v_payout,
+    'payout', v_payout,
+    'finished_at', v_finished_at,
+    'new_balance', v_caller_balance
+  );
+end;
+$$;
+
+revoke execute on function public.forfeit_room(uuid) from public, anon;
+grant execute on function public.forfeit_room(uuid) to authenticated;
+
 -- 8. RPC: approve_deposit(p_tx_id)
 -- Sèlman admin ka apwouve yon depo MonCash / NatCash epi ajoute montan an sou balans lan.
 create or replace function public.approve_deposit(p_tx_id uuid)

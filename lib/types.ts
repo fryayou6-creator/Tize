@@ -29,7 +29,7 @@ export interface MatchOutcome {
   winner: Player | 'draw';
   winLine: Array<{ row: number; col: number }>;
   playerWon?: boolean; // undefined in local 2-player
-  reason?: 'five_in_a_row' | 'timeout' | 'draw';
+  reason?: 'five_in_a_row' | 'timeout' | 'draw' | 'forfeit';
   stake: number;
   pot: number;
   fee: number;

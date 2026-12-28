@@ -33,6 +33,9 @@ function readSupabaseConfig(): { url: string; anonKey: string } {
 
 const config = readSupabaseConfig();
 
+export const supabaseUrl = config.url;
+export const supabaseAnonKey = config.anonKey;
+
 export const SUPABASE_MISSING_CONFIG_MSG =
   'Sèvè Supabase poko konfigire (VITE_SUPABASE_URL oswa VITE_SUPABASE_ANON_KEY manke). Ou ka kontinye jwe nan Mòd Gratis oswa kont Bot Enbatab.';
 

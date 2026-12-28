@@ -12,7 +12,14 @@ const KEYS = {
   history: 'tize_match_history_v1',
   requests: 'tize_wallet_requests_v1',
   prefs: 'tize_preferences_v1',
+  activeBotMatch: 'tize_active_bot_match',
 } as const;
+
+export interface ActiveBotMatchState {
+  stake: number;
+  startedAt: number;
+  status: 'playing' | 'lost';
+}
 
 export function loadBalance(): number {
   if (typeof window === 'undefined') return INITIAL_BALANCE;
@@ -98,6 +105,44 @@ export function savePreferences(prefs: AppPreferences): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(KEYS.prefs, JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadActiveBotMatch(): ActiveBotMatchState | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(KEYS.activeBotMatch);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ActiveBotMatchState>;
+    const stake = Number(parsed?.stake);
+    const startedAt = Number(parsed?.startedAt);
+    const status = parsed?.status === 'lost' ? 'lost' : parsed?.status === 'playing' ? 'playing' : null;
+    if (!Number.isFinite(stake) || stake <= 0 || !status) return null;
+    return {
+      stake: Math.round(stake),
+      startedAt: Number.isFinite(startedAt) ? startedAt : Date.now(),
+      status,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveBotMatch(state: ActiveBotMatchState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(KEYS.activeBotMatch, JSON.stringify(state));
+  } catch {
+    // ignore
+  }
+}
+
+export function clearActiveBotMatch(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(KEYS.activeBotMatch);
   } catch {
     // ignore
   }

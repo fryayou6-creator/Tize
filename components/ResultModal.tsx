@@ -47,21 +47,28 @@ export default function ResultModal({
   } else {
     const winnerName = getPlayerName(outcome.winner);
     const isTimeout = outcome.reason === 'timeout';
+    const isForfeit = outcome.reason === 'forfeit';
     if (outcome.playerWon === true) {
       headline = 'Felisitasyon, ou genyen!';
-      subtitle = isTimeout
+      subtitle = isForfeit
+        ? `Advèsè a abandone pati a (${movesCount} kou).`
+        : isTimeout
         ? `Advèsè a depase 45 segonn sou tou li (${movesCount} kou).`
         : `${winnerName} aliyen 5 pwen an liy nan ${movesCount} kou.`;
       accentClass = 'text-emerald-400';
     } else if (outcome.playerWon === false) {
       headline = 'Ou pèdi pati sa a';
-      subtitle = isTimeout
+      subtitle = isForfeit
+        ? `Ou kite pati a anvan li fini (${movesCount} kou).`
+        : isTimeout
         ? `Ou depase 45 segonn sou tou ou a (${movesCount} kou).`
         : `${winnerName} aliyen 5 pwen an liy nan ${movesCount} kou.`;
       accentClass = 'text-[#e50914]';
     } else {
       headline = `${winnerName} genyen!`;
-      subtitle = isTimeout
+      subtitle = isForfeit
+        ? `Viktwa pa forfè apre ${movesCount} kou.`
+        : isTimeout
         ? `Viktwa pa depasman tan (45s) apre ${movesCount} kou.`
         : `5 pwen aliyen an liy apre ${movesCount} kou.`;
       accentClass = outcome.winner === 2 ? 'text-[#e50914]' : 'text-white';
