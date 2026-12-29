@@ -8,6 +8,7 @@ import {
   Copy,
   List,
   Loader2,
+  Play,
   Plus,
   Radio,
   RefreshCw,
@@ -21,7 +22,8 @@ import {
 } from '@/lib/domino';
 import { computeBetBreakdown } from '@/lib/gomoku-core';
 import { isSupabaseConfigured, SUPABASE_MISSING_CONFIG_MSG } from '@/lib/supabase';
-import { formatHTG, MIN_BET, UserProfile } from '@/lib/types';
+import { formatHTG, MIN_BET, PlayerBadgeInfo, UserProfile } from '@/lib/types';
+import PlayerAvatar from '../PlayerAvatar';
 
 function DominoModeSelector({
   value,
@@ -450,6 +452,7 @@ interface DominoPublicChallengeModalProps {
   balance: number;
   waitingRoom: DominoRoom | null;
   availableChallenges: DominoRoom[];
+  profilesById?: Record<string, PlayerBadgeInfo>;
   initialTab?: 'create' | 'list';
   busy: boolean;
   refreshing: boolean;
@@ -473,6 +476,7 @@ export function DominoPublicChallengeModal({
   balance,
   waitingRoom,
   availableChallenges,
+  profilesById,
   initialTab = 'create',
   busy,
   refreshing,
@@ -691,19 +695,30 @@ export function DominoPublicChallengeModal({
                   <div className="space-y-2.5 max-h-[46dvh] overflow-y-auto pr-0.5">
                     {availableChallenges.map((room) => {
                       const isAccepting = acceptingId === room.id;
+                      const hostBadge = profilesById?.[room.host_id];
+                      const hostName = hostBadge?.username || room.host_username || 'Jwè Tizè';
+                      const hostAvatar = hostBadge?.avatar_url ?? room.host_avatar_url ?? null;
                       return (
                         <div
                           key={room.id}
-                          className="rounded-xl bg-[#0b0b0d] border border-white/[0.09] p-3.5 space-y-3"
+                          className="rounded-xl bg-[#0b0b0d] border border-white/[0.09] hover:border-[#e50914]/45 p-3.5 space-y-3 transition"
                         >
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0">
-                              <p className="text-sm font-bold text-white truncate">
-                                {room.host_username}
-                              </p>
-                              <p className="text-xs font-medium text-emerald-400">
-                                {formatDominoModeLabel(room.mode)}
-                              </p>
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <PlayerAvatar
+                                username={hostName}
+                                avatarUrl={hostAvatar}
+                                size="md"
+                                ringClassName="border-[#e50914]/60"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-sm font-bold text-white truncate">
+                                  {hostName}
+                                </p>
+                                <p className="text-xs font-medium text-emerald-400 truncate">
+                                  {formatDominoModeLabel(room.mode)} · Best of 3
+                                </p>
+                              </div>
                             </div>
                             <div className="text-right shrink-0">
                               <p className="text-xs text-[#a1a1aa]">Miz</p>
@@ -849,6 +864,7 @@ export function DominoPublicChallengeModal({
 
 interface DominoPublicChallengePopupProps {
   challenge: DominoRoom;
+  hostProfile?: PlayerBadgeInfo | null;
   accepting: boolean;
   error?: string;
   onAccept: (challenge: DominoRoom) => void;
@@ -857,11 +873,15 @@ interface DominoPublicChallengePopupProps {
 
 export function DominoPublicChallengePopup({
   challenge,
+  hostProfile,
   accepting,
   error,
   onAccept,
   onIgnore,
 }: DominoPublicChallengePopupProps) {
+  const creatorName = hostProfile?.username || challenge.host_username || 'Jwè Tizè';
+  const creatorAvatar = hostProfile?.avatar_url ?? challenge.host_avatar_url ?? null;
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 24, scale: 0.96 }}
@@ -869,35 +889,52 @@ export function DominoPublicChallengePopup({
       exit={{ opacity: 0, y: 16, scale: 0.96 }}
       transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
       role="alertdialog"
-      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:bottom-5 z-[55] sm:w-[360px] rounded-2xl bg-[#141418] border border-emerald-500/50 p-4 shadow-2xl shadow-black/80"
+      aria-labelledby="domino-public-popup-title"
+      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:bottom-5 z-[55] sm:w-[360px] rounded-2xl bg-[#141418] border border-[#e50914]/60 p-4 shadow-2xl shadow-black/80"
     >
-      <div className="flex items-center justify-between gap-2 mb-2.5">
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-emerald-400">
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-[#e50914]">
           <Radio className="h-3.5 w-3.5 animate-pulse" />
-          <span>Defi Piblik Domino</span>
+          <span>Defi Piblik An Dirèk</span>
         </span>
-        <span className="text-[11px] font-semibold text-[#a1a1aa]">
+        <span className="inline-flex items-center gap-1 rounded-md bg-[#0b0b0d] border border-white/10 px-2 py-0.5 text-[11px] font-semibold text-white">
           Best of 3
         </span>
       </div>
 
-      <div className="space-y-1 mb-3">
-        <p className="text-base font-bold text-white truncate">
-          {challenge.host_username}
-        </p>
-        <p className="text-xs font-semibold text-emerald-400">
-          {formatDominoModeLabel(challenge.mode)}
-        </p>
-        <p className="text-xs text-[#a1a1aa]">
-          Miz:{' '}
-          <span className="font-mono font-bold text-white">
-            {formatHTG(challenge.stake)}
-          </span>{' '}
-          · Ganyan an ap pran (90%):{' '}
-          <span className="font-mono font-bold text-emerald-400">
-            {formatHTG(challenge.winner_payout)}
-          </span>
-        </p>
+      <div className="flex items-center gap-3 mb-3">
+        <PlayerAvatar
+          username={creatorName}
+          avatarUrl={creatorAvatar}
+          size="lg"
+          ringClassName="border-[#e50914]/70"
+        />
+        <div className="min-w-0 flex-1">
+          <p
+            id="domino-public-popup-title"
+            className="text-sm font-bold text-white truncate"
+          >
+            {creatorName}
+          </p>
+          <p className="text-xs font-semibold text-emerald-400 truncate">
+            {formatDominoModeLabel(challenge.mode)} · Best of 3
+          </p>
+          <p className="text-xs text-[#a1a1aa] mt-0.5">
+            Miz:{' '}
+            <span className="font-mono font-bold text-white">
+              {formatHTG(challenge.stake)}
+            </span>
+          </p>
+          <p className="text-xs text-[#a1a1aa]">
+            Ganyan an ap pran (90%):{' '}
+            <span className="font-mono font-bold text-emerald-400">
+              {formatHTG(challenge.winner_payout)}
+            </span>
+          </p>
+          <p className="mt-1 text-xs font-semibold text-white">
+            Èske ou vle antre?
+          </p>
+        </div>
       </div>
 
       {error && (
@@ -919,7 +956,7 @@ export function DominoPublicChallengePopup({
           ) : (
             <Check className="h-4 w-4" />
           )}
-          <span>Aksepte</span>
+          <span>Wi</span>
         </button>
         <button
           type="button"
@@ -928,9 +965,204 @@ export function DominoPublicChallengePopup({
           className="h-10 flex items-center justify-center gap-1.5 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/15 text-white text-sm font-semibold disabled:opacity-50 transition"
         >
           <X className="h-4 w-4" />
-          <span>Inyore</span>
+          <span>Non</span>
         </button>
       </div>
     </motion.div>
+  );
+}
+
+interface DominoPendingHostModalProps {
+  room: DominoRoom;
+  hostProfile?: PlayerBadgeInfo | null;
+  busy?: boolean;
+  error?: string;
+  onCancel: () => void;
+}
+
+export function DominoPendingHostModal({
+  room,
+  hostProfile,
+  busy = false,
+  error,
+  onCancel,
+}: DominoPendingHostModalProps) {
+  const hostName = hostProfile?.username || room.host_username || 'Kreyatè a';
+  const hostAvatar = hostProfile?.avatar_url ?? room.host_avatar_url ?? null;
+
+  return (
+    <div
+      className="fixed inset-0 z-[58] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="domino-pending-host-title"
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.94, y: 16 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+        className="w-full max-w-sm rounded-2xl bg-[#141418] border border-amber-400/40 p-6 text-center shadow-2xl space-y-5"
+      >
+        <div className="flex justify-center">
+          <PlayerAvatar
+            username={hostName}
+            avatarUrl={hostAvatar}
+            size="xl"
+            ringClassName="border-amber-400 ring-4 ring-amber-400/20"
+          />
+        </div>
+
+        <div className="space-y-2">
+          <div className="inline-flex items-center justify-center gap-2 text-xs font-bold uppercase tracking-wide text-amber-400">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <span>Defi Piblik · An Atant</span>
+          </div>
+          <h2
+            id="domino-pending-host-title"
+            className="font-display text-lg font-extrabold text-white leading-snug"
+          >
+            N ap tann konfimasyon {hostName}...
+          </h2>
+          <p className="text-xs font-semibold text-emerald-400">
+            {formatDominoModeLabel(room.mode)} · Best of 3
+          </p>
+          <p className="text-xs text-[#a1a1aa]">
+            Miz: <span className="font-mono font-bold text-white">{formatHTG(room.stake)}</span>
+            {' · '}
+            Ganyan an ap pran (90%):{' '}
+            <span className="font-mono font-bold text-emerald-400">
+              {formatHTG(room.winner_payout)}
+            </span>
+          </p>
+        </div>
+
+        {error && (
+          <div className="flex items-start gap-2 rounded-xl bg-[#e50914]/15 border border-[#e50914]/40 p-3 text-xs text-white text-left">
+            <AlertCircle className="h-4 w-4 text-[#e50914] shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onCancel}
+          className="w-full h-11 flex items-center justify-center gap-2 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/15 text-sm font-semibold text-[#a1a1aa] hover:text-white disabled:opacity-50 transition"
+        >
+          {busy ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <X className="h-4 w-4" />
+          )}
+          <span>Anile</span>
+        </button>
+      </motion.div>
+    </div>
+  );
+}
+
+interface DominoHostConfirmModalProps {
+  room: DominoRoom;
+  guestName: string;
+  guestAvatarUrl?: string | null;
+  busy?: boolean;
+  error?: string;
+  onAccept: () => void;
+  onCancel: () => void;
+}
+
+export function DominoHostConfirmModal({
+  room,
+  guestName,
+  guestAvatarUrl,
+  busy = false,
+  error,
+  onAccept,
+  onCancel,
+}: DominoHostConfirmModalProps) {
+  const safeGuestName = guestName || 'Advèsè';
+
+  return (
+    <div
+      className="fixed inset-0 z-[58] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="domino-host-confirm-title"
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.94, y: 16 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+        className="w-full max-w-sm rounded-2xl bg-[#141418] border border-emerald-500/45 p-6 text-center shadow-2xl space-y-5"
+      >
+        <div className="flex justify-center">
+          <PlayerAvatar
+            username={safeGuestName}
+            avatarUrl={guestAvatarUrl}
+            size="xl"
+            ringClassName="border-emerald-400 ring-4 ring-emerald-400/20"
+          />
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-xs font-bold uppercase tracking-wide text-emerald-400">
+            Defi Piblik · Konfimasyon
+          </p>
+          <h2
+            id="domino-host-confirm-title"
+            className="font-display text-lg font-extrabold text-white leading-snug"
+          >
+            {safeGuestName} antre nan defi ou a. Èske ou vle jwe?
+          </h2>
+          <p className="text-xs font-semibold text-emerald-400">
+            {formatDominoModeLabel(room.mode)} · Best of 3
+          </p>
+          <p className="text-xs text-[#a1a1aa]">
+            Miz: <span className="font-mono font-bold text-white">{formatHTG(room.stake)}</span>
+            {' · '}
+            Ganyan an ap pran (90%):{' '}
+            <span className="font-mono font-bold text-emerald-400">
+              {formatHTG(room.winner_payout)}
+            </span>
+          </p>
+        </div>
+
+        {error && (
+          <div className="flex items-start gap-2 rounded-xl bg-[#e50914]/15 border border-[#e50914]/40 p-3 text-xs text-white text-left">
+            <AlertCircle className="h-4 w-4 text-[#e50914] shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onCancel}
+            className="h-12 flex items-center justify-center gap-1.5 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/15 text-white text-sm font-semibold disabled:opacity-50 transition"
+          >
+            {busy ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <X className="h-4 w-4" />
+            )}
+            <span>Anile</span>
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onAccept}
+            className="h-12 flex items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] disabled:opacity-50 text-white text-sm font-bold transition active:scale-[0.98]"
+          >
+            {busy ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Play className="h-4 w-4 fill-current" />
+            )}
+            <span>Jwe</span>
+          </button>
+        </div>
+      </motion.div>
+    </div>
   );
 }

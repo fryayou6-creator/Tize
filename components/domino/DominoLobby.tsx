@@ -19,13 +19,15 @@ import {
   DominoRoom,
   formatDominoModeLabel,
 } from '@/lib/domino';
-import { formatHTG, MIN_BET } from '@/lib/types';
+import { formatHTG, MIN_BET, PlayerBadgeInfo } from '@/lib/types';
+import PlayerAvatar from '../PlayerAvatar';
 import DominoTileView from './DominoTileView';
 
 interface DominoLobbyProps {
   balance: number;
   activeWaitingRoom: DominoRoom | null;
   availableChallenges: DominoRoom[];
+  profilesById?: Record<string, PlayerBadgeInfo>;
   refreshingChallenges: boolean;
   acceptingChallengeId: string | null;
   challengeError: string;
@@ -45,6 +47,7 @@ export default function DominoLobby({
   balance,
   activeWaitingRoom,
   availableChallenges,
+  profilesById,
   refreshingChallenges,
   acceptingChallengeId,
   challengeError,
@@ -378,19 +381,30 @@ export default function DominoLobby({
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {availableChallenges.map((room) => {
               const isAccepting = acceptingChallengeId === room.id;
+              const hostBadge = profilesById?.[room.host_id];
+              const hostName = hostBadge?.username || room.host_username || 'Jwè Tizè';
+              const hostAvatar = hostBadge?.avatar_url ?? room.host_avatar_url ?? null;
               return (
                 <div
                   key={room.id}
-                  className="rounded-2xl bg-[#141418] border border-white/[0.08] hover:border-emerald-500/40 p-4 flex flex-col justify-between gap-3 transition"
+                  className="rounded-2xl bg-[#141418] border border-white/[0.08] hover:border-[#e50914]/45 p-4 flex flex-col justify-between gap-3 transition"
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-base font-bold text-white truncate">
-                        {room.host_username}
-                      </p>
-                      <p className="text-xs font-semibold text-emerald-400 mt-0.5">
-                        {formatDominoModeLabel(room.mode)}
-                      </p>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <PlayerAvatar
+                        username={hostName}
+                        avatarUrl={hostAvatar}
+                        size="lg"
+                        ringClassName="border-[#e50914]/60"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-base font-bold text-white truncate">
+                          {hostName}
+                        </p>
+                        <p className="text-xs font-semibold text-emerald-400 mt-0.5 truncate">
+                          {formatDominoModeLabel(room.mode)} · Best of 3
+                        </p>
+                      </div>
                     </div>
                     <div className="text-right shrink-0">
                       <p className="text-[11px] text-[#a1a1aa]">Miz</p>

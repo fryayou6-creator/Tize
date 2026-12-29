@@ -123,7 +123,7 @@ export default function TizeApp() {
 
   // Navigation & modals
   const [screen, setScreen] = useState<ScreenView>('menu');
-  const [activeGame, setActiveGame] = useState<'gomoku' | 'domino'>('gomoku');
+  const [activeGameTab, setActiveGameTab] = useState<'gomoku' | 'domino'>('gomoku');
   const [dominoMatchOpen, setDominoMatchOpen] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -1907,8 +1907,9 @@ export default function TizeApp() {
   // Real-time subscription + 5s polling fallback for PUBLIC challenges ONLY (is_public = true)
   const signedInUserId = profile?.id ?? null;
 
+  // Strictly isolated: only subscribe & poll Gomoku public challenges when activeGameTab === 'gomoku'
   useEffect(() => {
-    if (!signedInUserId) {
+    if (!signedInUserId || activeGameTab !== 'gomoku') {
       return;
     }
 
@@ -1967,7 +1968,7 @@ export default function TizeApp() {
       unsubscribe();
       window.clearInterval(pollId);
     };
-  }, [signedInUserId]);
+  }, [signedInUserId, activeGameTab]);
 
   const isBotMatchActive =
     screen === 'playing' &&
@@ -2387,7 +2388,7 @@ export default function TizeApp() {
   })();
 
   const isDominoBoardActive =
-    screen === 'menu' && activeGame === 'domino' && dominoMatchOpen;
+    screen === 'menu' && activeGameTab === 'domino' && dominoMatchOpen;
 
   return (
     <div
@@ -2440,10 +2441,10 @@ export default function TizeApp() {
                   <button
                     type="button"
                     role="tab"
-                    aria-selected={activeGame === 'gomoku'}
-                    onClick={() => setActiveGame('gomoku')}
+                    aria-selected={activeGameTab === 'gomoku'}
+                    onClick={() => setActiveGameTab('gomoku')}
                     className={`h-10 min-w-[124px] px-5 rounded-lg text-sm font-bold transition whitespace-nowrap ${
-                      activeGame === 'gomoku'
+                      activeGameTab === 'gomoku'
                         ? 'bg-[#e50914] text-white shadow-sm'
                         : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
                     }`}
@@ -2453,10 +2454,10 @@ export default function TizeApp() {
                   <button
                     type="button"
                     role="tab"
-                    aria-selected={activeGame === 'domino'}
-                    onClick={() => setActiveGame('domino')}
+                    aria-selected={activeGameTab === 'domino'}
+                    onClick={() => setActiveGameTab('domino')}
                     className={`h-10 min-w-[124px] px-5 rounded-lg text-sm font-bold transition whitespace-nowrap ${
-                      activeGame === 'domino'
+                      activeGameTab === 'domino'
                         ? 'bg-emerald-600 text-white shadow-sm'
                         : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
                     }`}
@@ -2468,10 +2469,11 @@ export default function TizeApp() {
             </div>
           )}
 
-          {activeGame === 'domino' ? (
+          {activeGameTab === 'domino' ? (
             <DominoWorkspace
               profile={profile}
               balance={displayBalance}
+              isActiveTab={activeGameTab === 'domino'}
               onOpenAuth={() => setShowAuth(true)}
               onOpenWallet={(tab) => {
                 if (!requireAuth('Konekte oswa kreye yon kont pou fè depo oswa retrè.')) return;
@@ -2932,6 +2934,7 @@ export default function TizeApp() {
       )}
 
       {screen === 'menu' &&
+        activeGameTab === 'gomoku' &&
         profile &&
         !showPublicChallengeModal &&
         !publicJoinedRoom &&

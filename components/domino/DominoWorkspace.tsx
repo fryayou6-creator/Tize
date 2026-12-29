@@ -20,6 +20,7 @@ import {
   cancelDominoRoom,
   claimDominoTimeout,
   createDominoRoom,
+  DominoConfirmChannelHandle,
   drawDominoTile,
   fetchActivePublicDominoChallenges,
   fetchDominoHand,
@@ -28,24 +29,40 @@ import {
   forfeitDominoRoom,
   joinDominoRoom,
   joinDominoRoomByCode,
+  openDominoConfirmChannel,
   passDominoTurn,
   playDominoTile,
   subscribeToDominoHand,
   subscribeToDominoPublicChallenges,
   subscribeToDominoRoom,
 } from '@/lib/domino-service';
-import { UserProfile } from '@/lib/types';
+import { fetchProfilesByIds } from '@/lib/supabase-service';
+import { formatHTG, PlayerBadgeInfo, UserProfile } from '@/lib/types';
 import DominoBoard, { DominoRoundTransition } from './DominoBoard';
 import DominoLobby from './DominoLobby';
 import {
+  DominoHostConfirmModal,
+  DominoPendingHostModal,
   DominoPublicChallengeModal,
   DominoPublicChallengePopup,
   DominoRoomModal,
 } from './DominoModals';
 
+interface PendingDominoConfirm {
+  role: 'host' | 'guest';
+  room: DominoRoom;
+  opponentId: string;
+  opponentName: string;
+  opponentAvatarUrl: string | null;
+  hostConfirmed: boolean;
+  lastPingAt: number;
+  confirmedAt?: number;
+}
+
 interface DominoWorkspaceProps {
   profile: UserProfile | null;
   balance: number;
+  isActiveTab: boolean;
   onOpenAuth: () => void;
   onOpenWallet: (tab: 'deposit' | 'withdraw') => void;
   onRefreshProfile: () => Promise<void> | void;
@@ -56,6 +73,7 @@ interface DominoWorkspaceProps {
 export default function DominoWorkspace({
   profile,
   balance,
+  isActiveTab,
   onOpenAuth,
   onOpenWallet,
   onRefreshProfile,
@@ -67,13 +85,19 @@ export default function DominoWorkspace({
   const [activeRoom, setActiveRoom] = useState<DominoRoom | null>(null);
   const [myHand, setMyHand] = useState<DominoTile[]>([]);
 
-  // Public Domino challenges state
+  // Public Domino challenges state + profiles cache (avatar_url / username)
   const [publicChallenges, setPublicChallenges] = useState<DominoRoom[]>([]);
+  const [profilesById, setProfilesById] = useState<Record<string, PlayerBadgeInfo>>({});
   const [ignoredIds, setIgnoredIds] = useState<string[]>([]);
   const [popupDismissedIds, setPopupDismissedIds] = useState<string[]>([]);
   const [refreshingChallenges, setRefreshingChallenges] = useState(false);
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
   const [challengeError, setChallengeError] = useState('');
+
+  // 2-step confirmation flow state (guest_pending / host_confirmed)
+  const [pendingConfirm, setPendingConfirm] = useState<PendingDominoConfirm | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState('');
 
   // Modals
   const [privateModalState, setPrivateModalState] = useState<{
@@ -96,10 +120,14 @@ export default function DominoWorkspace({
 
   const profileRef = useRef<UserProfile | null>(profile);
   const onRefreshProfileRef = useRef(onRefreshProfile);
+  const onToastErrorRef = useRef(onToastError);
   const viewRef = useRef(view);
   const lastFinishedRoomIdRef = useRef<string | null>(null);
   const claimingRef = useRef<string | null>(null);
   const activeRoomRef = useRef<DominoRoom | null>(activeRoom);
+  const pendingConfirmRef = useRef<PendingDominoConfirm | null>(pendingConfirm);
+  const confirmChannelRef = useRef<DominoConfirmChannelHandle | null>(null);
+  const guestJoinStartedRef = useRef<string | null>(null);
   const isRoomHydratedRef = useRef<boolean>(false);
   const roundTransitionRef = useRef<DominoRoundTransition | null>(null);
   const lastSeenTurnStartedAtRef = useRef<{ roomId: string; value: string } | null>(
@@ -115,6 +143,10 @@ export default function DominoWorkspace({
   useEffect(() => {
     activeRoomRef.current = activeRoom;
   }, [activeRoom]);
+
+  useEffect(() => {
+    pendingConfirmRef.current = pendingConfirm;
+  }, [pendingConfirm]);
 
   useEffect(() => {
     isRoomHydratedRef.current = isRoomHydrated;
@@ -133,8 +165,42 @@ export default function DominoWorkspace({
   }, [onRefreshProfile]);
 
   useEffect(() => {
+    onToastErrorRef.current = onToastError;
+  }, [onToastError]);
+
+  useEffect(() => {
     viewRef.current = view;
   }, [view]);
+
+  // Load usernames & avatar_url from public.profiles for visible Domino challenge hosts & confirmation opponent
+  const challengeHostIdsKey = Array.from(
+    new Set(
+      [
+        ...publicChallenges.map((c) => c.host_id),
+        activeRoom?.host_id ?? '',
+        activeRoom?.guest_id ?? '',
+        pendingConfirm?.opponentId ?? '',
+      ].filter(Boolean)
+    )
+  )
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    if (!challengeHostIdsKey) return;
+    const ids = challengeHostIdsKey.split(',').filter(Boolean);
+    if (ids.length === 0) return;
+
+    let cancelled = false;
+    void fetchProfilesByIds(ids).then((loaded) => {
+      if (cancelled || Object.keys(loaded).length === 0) return;
+      setProfilesById((prev) => ({ ...prev, ...loaded }));
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [challengeHostIdsKey]);
 
   const resetOnlineSyncState = useCallback(() => {
     setFallbackTurnMs(0);
@@ -266,6 +332,10 @@ export default function DominoWorkspace({
         viewRef.current !== 'online' &&
         viewRef.current !== 'bot'
       ) {
+        pendingConfirmRef.current = null;
+        setPendingConfirm(null);
+        setConfirmBusy(false);
+        setConfirmError('');
         setPrivateModalState((s) => ({ ...s, open: false }));
         setPublicModalState((s) => ({ ...s, open: false }));
         setView('online');
@@ -274,6 +344,12 @@ export default function DominoWorkspace({
       if (isDominoRoomEnded(room.status) && lastFinishedRoomIdRef.current !== room.id) {
         lastFinishedRoomIdRef.current = room.id;
         claimingRef.current = null;
+        if (pendingConfirmRef.current?.room.id === room.id) {
+          pendingConfirmRef.current = null;
+          setPendingConfirm(null);
+          setConfirmBusy(false);
+          setConfirmError('');
+        }
         void onRefreshProfileRef.current();
       }
     },
@@ -328,9 +404,10 @@ export default function DominoWorkspace({
   }, [userId]);
 
   // Public Domino challenges Realtime subscription + polling fallback
-  // Never wipes out publicChallenges on fetch error; no expires_at / created_at filtering
+  // Strictly isolated: only runs when activeGameTab === 'domino' (isActiveTab).
+  // Re-fetches immediately on entering the Domino tab.
   useEffect(() => {
-    if (!userId) {
+    if (!userId || !isActiveTab) {
       return;
     }
 
@@ -372,7 +449,291 @@ export default function DominoWorkspace({
       unsubscribe();
       window.clearInterval(pollId);
     };
-  }, [userId]);
+  }, [userId, isActiveTab]);
+
+  // Dedicated 2-step confirmation Realtime channel (`domino-confirm-${roomId}`) + 2s fallback polling
+  const hostWaitingPublicRoomId =
+    activeRoom &&
+    activeRoom.status === 'waiting' &&
+    activeRoom.is_public &&
+    userId &&
+    activeRoom.host_id === userId
+      ? activeRoom.id
+      : null;
+  const confirmRoomId = pendingConfirm?.room.id ?? hostWaitingPublicRoomId;
+
+  useEffect(() => {
+    if (!confirmRoomId || !userId) return;
+
+    let cancelled = false;
+
+    const clearPending = () => {
+      pendingConfirmRef.current = null;
+      setPendingConfirm(null);
+      setConfirmBusy(false);
+      setConfirmError('');
+      guestJoinStartedRef.current = null;
+    };
+
+    const sendGuestPing = () => {
+      const curr = profileRef.current;
+      const pend = pendingConfirmRef.current;
+      if (!curr || !pend || pend.role !== 'guest' || pend.room.id !== confirmRoomId) return;
+      void confirmChannelRef.current?.send({
+        type: 'guest_pending',
+        roomId: confirmRoomId,
+        guestId: curr.id,
+        guestUsername: curr.username || 'Jwè Tizè',
+        guestAvatarUrl: curr.avatar_url ?? null,
+        sentAt: Date.now(),
+      });
+    };
+
+    const handle = openDominoConfirmChannel(
+      confirmRoomId,
+      (evt) => {
+        if (cancelled) return;
+        const curr = profileRef.current;
+        if (!curr) return;
+        const currRoom = activeRoomRef.current;
+        const currPend = pendingConfirmRef.current;
+
+        if (evt.type === 'guest_pending') {
+          if (
+            !currRoom ||
+            currRoom.id !== evt.roomId ||
+            currRoom.status !== 'waiting' ||
+            currRoom.guest_id ||
+            currRoom.host_id !== curr.id
+          ) {
+            return;
+          }
+          // Ignore a different guest while actively confirming someone fresh
+          if (
+            currPend &&
+            currPend.role === 'host' &&
+            currPend.opponentId !== evt.guestId &&
+            Date.now() - currPend.lastPingAt < 8000
+          ) {
+            return;
+          }
+
+          setPublicModalState((s) => ({ ...s, open: false }));
+          setConfirmError('');
+          const nextPend: PendingDominoConfirm = {
+            role: 'host',
+            room: currRoom,
+            opponentId: evt.guestId,
+            opponentName: evt.guestUsername || 'Advèsè',
+            opponentAvatarUrl: evt.guestAvatarUrl ?? null,
+            hostConfirmed:
+              currPend?.role === 'host' && currPend.opponentId === evt.guestId
+                ? currPend.hostConfirmed
+                : false,
+            lastPingAt: Date.now(),
+            confirmedAt:
+              currPend?.role === 'host' && currPend.opponentId === evt.guestId
+                ? currPend.confirmedAt
+                : undefined,
+          };
+          pendingConfirmRef.current = nextPend;
+          setPendingConfirm(nextPend);
+          return;
+        }
+
+        if (evt.type === 'guest_cancelled') {
+          if (
+            currPend?.role === 'host' &&
+            currPend.room.id === evt.roomId &&
+            currPend.opponentId === evt.guestId
+          ) {
+            clearPending();
+          }
+          return;
+        }
+
+        if (evt.type === 'host_confirmed') {
+          if (
+            currPend?.role !== 'guest' ||
+            currPend.room.id !== evt.roomId ||
+            evt.guestId !== curr.id
+          ) {
+            return;
+          }
+          if (guestJoinStartedRef.current === evt.roomId) return;
+          guestJoinStartedRef.current = evt.roomId;
+          setConfirmBusy(true);
+          setConfirmError('');
+
+          void joinDominoRoom(evt.roomId).then(async (res) => {
+            if (cancelled) return;
+            if (res.error || !res.room) {
+              const msg = res.error || 'Defi Domino sa a pa disponib ankò.';
+              void confirmChannelRef.current?.send({
+                type: 'guest_join_failed',
+                roomId: evt.roomId,
+                guestId: curr.id,
+                error: msg,
+              });
+              clearPending();
+              setChallengeError(msg);
+              onToastErrorRef.current(msg);
+              return;
+            }
+
+            void confirmChannelRef.current?.send({
+              type: 'guest_joined',
+              roomId: evt.roomId,
+              guestId: curr.id,
+            });
+            setPublicChallenges((prev) => prev.filter((r) => r.id !== evt.roomId));
+            resetOnlineSyncState();
+            lastFinishedRoomIdRef.current = null;
+            clearPending();
+            applyOnlineRoomSnapshot(res.room, {
+              fromFreshServerFetch: true,
+              fromJoin: true,
+            });
+            setPublicModalState((s) => ({ ...s, open: false }));
+            setView('online');
+            void onRefreshProfileRef.current();
+            const hand = await fetchDominoHand(res.room.id, curr.id);
+            if (!cancelled && hand !== null) setMyHand(hand);
+          });
+          return;
+        }
+
+        if (evt.type === 'host_cancelled') {
+          if (currPend?.role === 'guest' && currPend.room.id === evt.roomId) {
+            const hostLabel = currPend.opponentName || 'Kreyatè a';
+            clearPending();
+            const msg = `${hostLabel} pa t aksepte defi Domino a.`;
+            setChallengeError(msg);
+            onToastErrorRef.current(msg);
+            void fetchActivePublicDominoChallenges(curr.id).then((list) => {
+              if (!cancelled && list !== null) setPublicChallenges(list);
+            });
+          }
+          return;
+        }
+
+        if (evt.type === 'guest_joined') {
+          if (currRoom?.id === evt.roomId && currRoom.host_id === curr.id) {
+            void fetchDominoRoomById(evt.roomId).then((fresh) => {
+              if (!cancelled && fresh) {
+                applyOnlineRoomSnapshot(fresh, { fromFreshServerFetch: true });
+              }
+            });
+          }
+          return;
+        }
+
+        if (evt.type === 'guest_join_failed') {
+          if (currPend?.role === 'host' && currPend.room.id === evt.roomId) {
+            clearPending();
+            onToastErrorRef.current(
+              evt.error || 'Advèsè a pa rive antre nan defi Domino a.'
+            );
+          }
+        }
+      },
+      () => {
+        if (cancelled) return;
+        sendGuestPing();
+      }
+    );
+
+    confirmChannelRef.current = handle;
+
+    // 2s fallback polling + heartbeat so neither phone ever gets stuck
+    const pollId = window.setInterval(() => {
+      if (cancelled) return;
+      const curr = profileRef.current;
+      const currPend = pendingConfirmRef.current;
+      if (!curr) return;
+
+      if (currPend?.role === 'guest' && currPend.room.id === confirmRoomId) {
+        if (guestJoinStartedRef.current !== confirmRoomId) {
+          sendGuestPing();
+        }
+        void fetchDominoRoomById(confirmRoomId).then((latest) => {
+          if (cancelled || !pendingConfirmRef.current) return;
+          if (!latest || latest.status === 'cancelled' || latest.status === 'expired') {
+            clearPending();
+            const msg = 'Defi Domino sa a pa disponib ankò.';
+            setChallengeError(msg);
+            onToastErrorRef.current(msg);
+            return;
+          }
+          if (latest.status === 'playing' && latest.guest_id === curr.id) {
+            clearPending();
+            applyOnlineRoomSnapshot(latest, {
+              fromFreshServerFetch: true,
+              fromJoin: true,
+            });
+            setView('online');
+            void onRefreshProfileRef.current();
+            void fetchDominoHand(latest.id, curr.id).then((hand) => {
+              if (!cancelled && hand !== null) setMyHand(hand);
+            });
+            return;
+          }
+          if (latest.guest_id && latest.guest_id !== curr.id) {
+            clearPending();
+            const msg = 'Yon lòt jwè gentan antre nan defi Domino sa a.';
+            setChallengeError(msg);
+            onToastErrorRef.current(msg);
+          }
+        });
+        return;
+      }
+
+      if (currPend?.role === 'host' && currPend.room.id === confirmRoomId) {
+        if (currPend.hostConfirmed) {
+          void confirmChannelRef.current?.send({
+            type: 'host_confirmed',
+            roomId: confirmRoomId,
+            hostId: curr.id,
+            guestId: currPend.opponentId,
+          });
+          if (Date.now() - (currPend.confirmedAt ?? Date.now()) > 15000) {
+            clearPending();
+            onToastErrorRef.current(
+              'Advèsè a pa t konplete antre a. Defi a toujou aktif.'
+            );
+            return;
+          }
+        } else if (Date.now() - currPend.lastPingAt > 9000) {
+          // Guest left silently without pressing Anile
+          clearPending();
+          return;
+        }
+
+        void fetchDominoRoomById(confirmRoomId).then((latest) => {
+          if (cancelled || !latest) return;
+          if (latest.status === 'playing') {
+            clearPending();
+            applyOnlineRoomSnapshot(latest, { fromFreshServerFetch: true });
+            void fetchDominoHand(latest.id, curr.id).then((hand) => {
+              if (!cancelled && hand !== null) setMyHand(hand);
+            });
+          } else if (latest.status === 'cancelled' || latest.status === 'expired') {
+            clearPending();
+            applyOnlineRoomSnapshot(latest, { fromFreshServerFetch: true });
+          }
+        });
+      }
+    }, 2000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(pollId);
+      handle.close();
+      if (confirmChannelRef.current === handle) {
+        confirmChannelRef.current = null;
+      }
+    };
+  }, [confirmRoomId, userId, resetOnlineSyncState, applyOnlineRoomSnapshot]);
 
   const handleManualRefreshChallenges = useCallback(async () => {
     const curr = profileRef.current;
@@ -613,40 +974,111 @@ export default function DominoWorkspace({
     [onRefreshProfile, resetOnlineSyncState, applyOnlineRoomSnapshot]
   );
 
+  // Step 1 of 2-step Domino confirmation: Guest sends `guest_pending` and waits in modal
+  // (No join_domino_room / HTG deduction happens until Host explicitly clicks "Jwe")
   const handleAcceptPublicChallenge = useCallback(
     async (room: DominoRoom) => {
-      if (!profileRef.current) {
+      const curr = profileRef.current;
+      if (!curr) {
         onOpenAuth();
         return;
       }
+      if (!room.is_free && room.stake > balance) {
+        const msg = `Ou pa gen ase kòb. Balans ou se ${formatHTG(balance)}.`;
+        setChallengeError(msg);
+        onToastError(msg);
+        return;
+      }
+      if (pendingConfirmRef.current) return;
+
       setAcceptingId(room.id);
       setChallengeError('');
+      setConfirmError('');
+      setConfirmBusy(false);
+      guestJoinStartedRef.current = null;
+
       try {
-        const res = await joinDominoRoom(room.id);
-        if (res.error || !res.room) {
-          const msg = res.error || 'Defi Domino sa a pa disponib ankò.';
-          setChallengeError(msg);
-          onToastError(msg);
-          return;
-        }
-        setPublicChallenges((prev) => prev.filter((r) => r.id !== room.id));
-        resetOnlineSyncState();
-        lastFinishedRoomIdRef.current = null;
-        applyOnlineRoomSnapshot(res.room, {
-          fromFreshServerFetch: true,
-          fromJoin: true,
-        });
+        const hostBadge = profilesById[room.host_id];
+        const nextPending: PendingDominoConfirm = {
+          role: 'guest',
+          room,
+          opponentId: room.host_id,
+          opponentName: hostBadge?.username || room.host_username || 'Kreyatè a',
+          opponentAvatarUrl: hostBadge?.avatar_url ?? room.host_avatar_url ?? null,
+          hostConfirmed: false,
+          lastPingAt: Date.now(),
+        };
+        pendingConfirmRef.current = nextPending;
+        setPendingConfirm(nextPending);
         setPublicModalState((s) => ({ ...s, open: false }));
-        setView('online');
-        void onRefreshProfile();
-        const hand = await fetchDominoHand(res.room.id, profileRef.current.id);
-        if (hand !== null) setMyHand(hand);
       } finally {
         setAcceptingId(null);
       }
     },
-    [onOpenAuth, onRefreshProfile, onToastError, resetOnlineSyncState, applyOnlineRoomSnapshot]
+    [balance, onOpenAuth, onToastError, profilesById]
   );
+
+  const handleGuestCancelPending = useCallback(() => {
+    const pend = pendingConfirmRef.current;
+    const curr = profileRef.current;
+    if (pend && pend.role === 'guest' && curr) {
+      void confirmChannelRef.current?.send({
+        type: 'guest_cancelled',
+        roomId: pend.room.id,
+        guestId: curr.id,
+      });
+    }
+    guestJoinStartedRef.current = null;
+    pendingConfirmRef.current = null;
+    setPendingConfirm(null);
+    setConfirmBusy(false);
+    setConfirmError('');
+    if (curr) {
+      void fetchActivePublicDominoChallenges(curr.id).then((list) => {
+        if (list !== null) setPublicChallenges(list);
+      });
+    }
+  }, []);
+
+  const handleHostCancelPending = useCallback(() => {
+    const pend = pendingConfirmRef.current;
+    const curr = profileRef.current;
+    if (pend && pend.role === 'host' && curr) {
+      void confirmChannelRef.current?.send({
+        type: 'host_cancelled',
+        roomId: pend.room.id,
+        hostId: curr.id,
+        guestId: pend.opponentId,
+      });
+    }
+    pendingConfirmRef.current = null;
+    setPendingConfirm(null);
+    setConfirmBusy(false);
+    setConfirmError('');
+  }, []);
+
+  const handleHostAcceptPending = useCallback(() => {
+    const pend = pendingConfirmRef.current;
+    const curr = profileRef.current;
+    if (!pend || pend.role !== 'host' || !curr) return;
+
+    const updated: PendingDominoConfirm = {
+      ...pend,
+      hostConfirmed: true,
+      confirmedAt: Date.now(),
+    };
+    pendingConfirmRef.current = updated;
+    setPendingConfirm(updated);
+    setConfirmBusy(true);
+    setConfirmError('');
+
+    void confirmChannelRef.current?.send({
+      type: 'host_confirmed',
+      roomId: pend.room.id,
+      hostId: curr.id,
+      guestId: pend.opponentId,
+    });
+  }, []);
 
   const handleCancelRoom = useCallback(
     async (roomId: string) => {
@@ -854,8 +1286,10 @@ export default function DominoWorkspace({
   );
 
   const activePopupChallenge =
+    isActiveTab &&
     view === 'lobby' &&
     profile &&
+    !pendingConfirm &&
     !publicModalState.open &&
     !privateModalState.open &&
     !(activeRoom && (activeRoom.status === 'waiting' || activeRoom.status === 'playing'))
@@ -1034,6 +1468,7 @@ export default function DominoWorkspace({
             : null
         }
         availableChallenges={visibleChallenges}
+        profilesById={profilesById}
         refreshingChallenges={refreshingChallenges}
         acceptingChallengeId={acceptingId}
         challengeError={challengeError}
@@ -1097,6 +1532,7 @@ export default function DominoWorkspace({
               : null
           }
           availableChallenges={visibleChallenges}
+          profilesById={profilesById}
           initialTab={publicModalState.tab}
           busy={busy}
           refreshing={refreshingChallenges}
@@ -1112,9 +1548,50 @@ export default function DominoWorkspace({
         />
       )}
 
+      {pendingConfirm && pendingConfirm.role === 'guest' && (
+        <DominoPendingHostModal
+          room={pendingConfirm.room}
+          hostProfile={
+            profilesById[pendingConfirm.opponentId] || {
+              id: pendingConfirm.opponentId,
+              username: pendingConfirm.opponentName,
+              avatar_url: pendingConfirm.opponentAvatarUrl,
+            }
+          }
+          busy={confirmBusy}
+          error={confirmError}
+          onCancel={handleGuestCancelPending}
+        />
+      )}
+
+      {pendingConfirm && pendingConfirm.role === 'host' && (
+        <DominoHostConfirmModal
+          room={pendingConfirm.room}
+          guestName={
+            profilesById[pendingConfirm.opponentId]?.username ||
+            pendingConfirm.opponentName
+          }
+          guestAvatarUrl={
+            profilesById[pendingConfirm.opponentId]?.avatar_url ??
+            pendingConfirm.opponentAvatarUrl
+          }
+          busy={confirmBusy}
+          error={confirmError}
+          onAccept={handleHostAcceptPending}
+          onCancel={handleHostCancelPending}
+        />
+      )}
+
       {activePopupChallenge && (
         <DominoPublicChallengePopup
           challenge={activePopupChallenge}
+          hostProfile={
+            profilesById[activePopupChallenge.host_id] || {
+              id: activePopupChallenge.host_id,
+              username: activePopupChallenge.host_username || 'Jwè Tizè',
+              avatar_url: activePopupChallenge.host_avatar_url ?? null,
+            }
+          }
           accepting={acceptingId === activePopupChallenge.id}
           error={challengeError}
           onAccept={(c) => void handleAcceptPublicChallenge(c)}

@@ -18,6 +18,8 @@ export interface DominoRoom {
   guest_id: string | null;
   host_username: string;
   guest_username: string | null;
+  host_avatar_url?: string | null;
+  guest_avatar_url?: string | null;
   mode: DominoMode;
   stake: number;
   pot: number;
@@ -48,6 +50,44 @@ export interface DominoRoom {
   last_action?: string | null;
   consecutive_passes?: number;
 }
+
+export type DominoConfirmEvent =
+  | {
+      type: 'guest_pending';
+      roomId: string;
+      guestId: string;
+      guestUsername: string;
+      guestAvatarUrl?: string | null;
+      sentAt: number;
+    }
+  | {
+      type: 'guest_cancelled';
+      roomId: string;
+      guestId: string;
+    }
+  | {
+      type: 'host_confirmed';
+      roomId: string;
+      hostId: string;
+      guestId: string;
+    }
+  | {
+      type: 'host_cancelled';
+      roomId: string;
+      hostId: string;
+      guestId?: string;
+    }
+  | {
+      type: 'guest_joined';
+      roomId: string;
+      guestId: string;
+    }
+  | {
+      type: 'guest_join_failed';
+      roomId: string;
+      guestId: string;
+      error: string;
+    };
 
 export function isDominoRoomActive(status: DominoRoomStatus | null | undefined): boolean {
   return status === 'waiting' || status === 'playing';

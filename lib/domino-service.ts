@@ -1,4 +1,5 @@
 import {
+  DominoConfirmEvent,
   DominoMode,
   DominoRoom,
   DominoRoomStatus,
@@ -87,6 +88,8 @@ export function normalizeDominoRoomRow(row: Record<string, unknown>): DominoRoom
         : null,
     host_username: String(row.host_username ?? 'Jwè'),
     guest_username: row.guest_username ? String(row.guest_username) : null,
+    host_avatar_url: row.host_avatar_url ? String(row.host_avatar_url) : null,
+    guest_avatar_url: row.guest_avatar_url ? String(row.guest_avatar_url) : null,
     mode: normalizeDominoMode(row.mode),
     stake,
     pot: isFree ? 0 : pot,
@@ -610,5 +613,80 @@ export function subscribeToDominoHand(
 
   return () => {
     void supabase?.removeChannel(channel);
+  };
+}
+
+export interface DominoConfirmChannelHandle {
+  send: (event: DominoConfirmEvent) => Promise<void>;
+  close: () => void;
+}
+
+// Dedicated Realtime broadcast channel for 2-step Domino public challenge confirmation
+// (guest_pending / host_confirmed / cancel) without touching SQL RPCs or tables.
+export function openDominoConfirmChannel(
+  roomId: string,
+  onEvent: (event: DominoConfirmEvent) => void,
+  onSubscribed?: () => void
+): DominoConfirmChannelHandle {
+  if (!supabase || !roomId) {
+    return {
+      send: async () => {},
+      close: () => {},
+    };
+  }
+
+  let subscribed = false;
+  let closed = false;
+  const pendingQueue: DominoConfirmEvent[] = [];
+
+  const channel = supabase
+    .channel(`domino-confirm-${roomId}`, {
+      config: {
+        broadcast: { self: false, ack: false },
+      },
+    })
+    .on('broadcast', { event: 'confirm' }, ({ payload }) => {
+      if (closed || !payload || typeof payload !== 'object') return;
+      const evt = payload as DominoConfirmEvent;
+      if (evt.roomId !== roomId) return;
+      onEvent(evt);
+    })
+    .subscribe((status) => {
+      if (closed) return;
+      if (status === 'SUBSCRIBED') {
+        subscribed = true;
+        while (pendingQueue.length > 0) {
+          const next = pendingQueue.shift();
+          if (next) {
+            void channel.send({
+              type: 'broadcast',
+              event: 'confirm',
+              payload: next,
+            });
+          }
+        }
+        onSubscribed?.();
+      }
+    });
+
+  return {
+    send: async (event: DominoConfirmEvent) => {
+      if (closed) return;
+      if (!subscribed) {
+        pendingQueue.push(event);
+        return;
+      }
+      await channel.send({
+        type: 'broadcast',
+        event: 'confirm',
+        payload: event,
+      });
+    },
+    close: () => {
+      if (closed) return;
+      closed = true;
+      pendingQueue.length = 0;
+      void supabase?.removeChannel(channel);
+    },
   };
 }
