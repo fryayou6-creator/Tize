@@ -826,7 +826,7 @@ function isCleanKillerMove(
 ): boolean {
   const atkFlags = (attacker === 1 ? state.flags1 : state.flags2)[moveIdx];
   if ((atkFlags & (FLAG_OPEN_FOUR | FLAG_DOUBLE_FOUR)) !== 0) {
-    // OPEN_FOUR / DOUBLE_FOUR creates >= 2 immediate 5-spots -> unbeatable
+    // OPEN_FOUR / DOUBLE_FOUR creates >= 2 immediate 5-spots -> forced win
     return true;
   }
 
@@ -1354,7 +1354,7 @@ function pickOpeningMove(
  *   2. Block Win in 1 (including broken 4 `X_XXX`, `XX_XX`, `XXX_X`)
  *   3. VCF / Forced Four (OPEN_FOUR, DOUBLE_FOUR, verified FOUR_THREE, deep VCF)
  *   4. Block Opponent Fork (OPEN_FOUR, DOUBLE_FOUR, FOUR_THREE, DOUBLE_OPEN_THREE)
- *   5. Iterative Deepening Alpha-Beta (up to depth 6 for Bot Enbatab, TT + top 14–18)
+ *   5. Iterative Deepening Alpha-Beta (up to depth 4, TT + top 12–14)
  */
 export function computeBotMove(
   sourceBoard: Int8Array,
@@ -1402,8 +1402,7 @@ export function computeBotMove(
       ? 1.4
       : 1.35;
 
-  const isUnbeatable = false;
-  // Top 12-16 candidates per level for crisp 50x50 sparse search
+  // Top 12-14 candidates per level for crisp 50x50 sparse search
   const rootWidth = difficulty === 'extreme' ? 14 : 12;
 
   const { moves: rootMoves } = generateOrderedMoves(
@@ -1448,11 +1447,11 @@ export function computeBotMove(
   }
 
   //    (b) Deep VCF forced-four sequence leading to 5-in-a-row
-  const vcfBudget = isUnbeatable ? 180 : 80;
+  const vcfBudget = 80;
   const botVcf = searchVCF(
     state,
     botPlayer,
-    isUnbeatable ? 14 : 9,
+    9,
     Date.now() + vcfBudget,
     { count: 0 }
   );
@@ -1491,11 +1490,11 @@ export function computeBotMove(
   }
 
   // Check if opponent threatens a forced VCF win
-  const oppVcfBudget = isUnbeatable ? 130 : 60;
+  const oppVcfBudget = 60;
   const oppVcf = searchVCF(
     state,
     opponent,
-    isUnbeatable ? 10 : 7,
+    7,
     Date.now() + oppVcfBudget,
     { count: 0 }
   );
@@ -1538,11 +1537,10 @@ export function computeBotMove(
   }
 
   // 5. Iterative Deepening + Alpha-Beta Pruning (PVS + Transposition Table)
-  //    Unbeatable: depth 1 → 6 (900ms budget in Web Worker, top 14–18 candidates)
-  //    Extreme:    depth 1 → 4 (360ms budget, top 12–14 candidates)
-  const searchBudgetMs = isUnbeatable ? 900 : 360;
+  //    depth 1 -> 4 (360ms budget, top 12–14 candidates)
+  const searchBudgetMs = 360;
   const hardDeadline = Date.now() + searchBudgetMs;
-  const maxDepth = isUnbeatable ? 6 : 4;
+  const maxDepth = 4;
 
   let completedRootScores: Array<{ idx: number; val: number }> = orderedRoot.map(
     (m) => ({
@@ -1563,14 +1561,8 @@ export function computeBotMove(
     const iterScores: Array<{ idx: number; val: number }> = [];
     let alpha = -Infinity;
     const beta = Infinity;
-    const innerWidth = isUnbeatable
-      ? depth >= 5
-        ? 12
-        : 14
-      : depth >= 4
-      ? 12
-      : 12;
-    const maxExt = isUnbeatable ? 2 : 1;
+    const innerWidth = 12;
+    const maxExt = 1;
 
     for (let i = 0; i < searchOrder.length; i++) {
       const moveIdx = searchOrder[i];

@@ -10,6 +10,7 @@ import {
   Loader2,
   Plus,
   Radio,
+  RefreshCw,
   Timer,
   X,
 } from 'lucide-react';
@@ -34,6 +35,7 @@ interface PublicChallengeModalProps {
   busy: boolean;
   acceptingChallengeId: string | null;
   listError: string;
+  refreshing?: boolean;
   onCloseKeepActive: () => void;
   onOpenAuth: () => void;
   onCreatePublicChallenge: (stake: number) => Promise<{ error?: string }>;
@@ -42,7 +44,10 @@ interface PublicChallengeModalProps {
   onViewMyActiveChallenge: () => void;
   onAcceptChallenge: (challenge: SupabaseRoom) => Promise<void>;
   onHideFromList: (roomId: string) => void;
+  onRefreshChallenges?: () => Promise<void>;
 }
+
+const CHALLENGE_DURATION_MS = 5 * 60 * 1000;
 
 function formatCountdown(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
@@ -51,9 +56,30 @@ function formatCountdown(totalSeconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-function getSecondsRemaining(expiresAt: string | null | undefined, nowMs: number): number {
-  if (!expiresAt) return 300;
-  return Math.max(0, Math.ceil((new Date(expiresAt).getTime() - nowMs) / 1000));
+function getChallengeDeadlineMs(
+  expiresAt: string | null | undefined,
+  createdAt: string | null | undefined,
+  fallbackStartMs: number
+): number {
+  if (expiresAt) {
+    const parsed = new Date(expiresAt).getTime();
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  if (createdAt) {
+    const parsed = new Date(createdAt).getTime();
+    if (Number.isFinite(parsed)) return parsed + CHALLENGE_DURATION_MS;
+  }
+  return fallbackStartMs + CHALLENGE_DURATION_MS;
+}
+
+function getSecondsRemaining(
+  expiresAt: string | null | undefined,
+  createdAt: string | null | undefined,
+  nowMs: number,
+  fallbackStartMs: number
+): number {
+  const deadlineMs = getChallengeDeadlineMs(expiresAt, createdAt, fallbackStartMs);
+  return Math.max(0, Math.ceil((deadlineMs - nowMs) / 1000));
 }
 
 export default function PublicChallengeModal({
@@ -66,6 +92,7 @@ export default function PublicChallengeModal({
   busy,
   acceptingChallengeId,
   listError,
+  refreshing = false,
   onCloseKeepActive,
   onOpenAuth,
   onCreatePublicChallenge,
@@ -74,6 +101,7 @@ export default function PublicChallengeModal({
   onViewMyActiveChallenge,
   onAcceptChallenge,
   onHideFromList,
+  onRefreshChallenges,
 }: PublicChallengeModalProps) {
   const [view, setView] = useState<'lobby' | 'waiting'>(
     initialView === 'waiting' && myActiveChallenge?.status === 'waiting'
@@ -87,6 +115,7 @@ export default function PublicChallengeModal({
     String(Math.min(MIN_BET, Math.max(MIN_BET, balance)))
   );
   const [error, setError] = useState('');
+  const [modalMountedAtMs] = useState<number>(() => Date.now());
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const expiredTriggeredForRef = useRef<string | null>(null);
 
@@ -140,14 +169,16 @@ export default function PublicChallengeModal({
   const activeChallengeId = myActiveChallenge?.id ?? null;
   const activeChallengeStatus = myActiveChallenge?.status ?? null;
   const activeChallengeExpiresAt = myActiveChallenge?.expires_at ?? null;
+  const activeChallengeCreatedAt = myActiveChallenge?.created_at ?? null;
 
   useEffect(() => {
     if (!activeChallengeId || activeChallengeStatus !== 'waiting') return;
-    if (!activeChallengeExpiresAt) return;
-    const rem = Math.max(
-      0,
-      Math.ceil((new Date(activeChallengeExpiresAt).getTime() - nowMs) / 1000)
+    const deadlineMs = getChallengeDeadlineMs(
+      activeChallengeExpiresAt,
+      activeChallengeCreatedAt,
+      modalMountedAtMs
     );
+    const rem = Math.max(0, Math.ceil((deadlineMs - nowMs) / 1000));
     if (rem === 0 && expiredTriggeredForRef.current !== activeChallengeId) {
       expiredTriggeredForRef.current = activeChallengeId;
       void onExpirePublicChallenge();
@@ -156,6 +187,8 @@ export default function PublicChallengeModal({
     activeChallengeId,
     activeChallengeStatus,
     activeChallengeExpiresAt,
+    activeChallengeCreatedAt,
+    modalMountedAtMs,
     nowMs,
     onExpirePublicChallenge,
   ]);
@@ -167,11 +200,16 @@ export default function PublicChallengeModal({
       c.status === 'waiting' &&
       !c.guest_id &&
       (!profile || c.host_id !== profile.id) &&
-      (!c.expires_at || new Date(c.expires_at).getTime() > nowMs)
+      getChallengeDeadlineMs(c.expires_at, c.created_at, modalMountedAtMs) > nowMs
   );
 
   const myActiveSecondsLeft = myActiveChallenge
-    ? getSecondsRemaining(myActiveChallenge.expires_at, nowMs)
+    ? getSecondsRemaining(
+        myActiveChallenge.expires_at,
+        myActiveChallenge.created_at,
+        nowMs,
+        modalMountedAtMs
+      )
     : 0;
 
   const isMyActiveLive = Boolean(
@@ -180,8 +218,11 @@ export default function PublicChallengeModal({
         myActiveChallenge.status === 'pending_host' ||
         myActiveChallenge.status === 'playing') &&
       (myActiveChallenge.is_public !== true ||
-        !myActiveChallenge.expires_at ||
-        new Date(myActiveChallenge.expires_at).getTime() > nowMs)
+        getChallengeDeadlineMs(
+          myActiveChallenge.expires_at,
+          myActiveChallenge.created_at,
+          modalMountedAtMs
+        ) > nowMs)
   );
 
   const handleLaunch = async (e: React.FormEvent) => {
@@ -523,6 +564,25 @@ export default function PublicChallengeModal({
 
             {lobbyTab === 'list' ? (
               <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-medium text-[#a1a1aa]">
+                    {liveAvailableChallenges.length} defi aktif kounye a
+                  </p>
+                  {onRefreshChallenges && (
+                    <button
+                      type="button"
+                      disabled={refreshing}
+                      onClick={() => void onRefreshChallenges()}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#0b0b0d] hover:bg-white/10 border border-white/10 text-xs font-semibold text-white disabled:opacity-60 transition"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`}
+                      />
+                      <span>Rafrechi</span>
+                    </button>
+                  )}
+                </div>
+
                 {listError && (
                   <div className="flex items-start gap-2 rounded-xl bg-[#e50914]/15 border border-[#e50914]/35 p-3 text-xs text-white">
                     <AlertCircle className="h-4 w-4 text-[#e50914] shrink-0 mt-0.5" />
@@ -547,7 +607,12 @@ export default function PublicChallengeModal({
                       const hostName =
                         hostInfo?.username || challenge.host_username || 'Jwè Tizè';
                       const hostAvatar = hostInfo?.avatar_url ?? null;
-                      const remSec = getSecondsRemaining(challenge.expires_at, nowMs);
+                      const remSec = getSecondsRemaining(
+                        challenge.expires_at,
+                        challenge.created_at,
+                        nowMs,
+                        modalMountedAtMs
+                      );
                       const isAccepting = acceptingChallengeId === challenge.id;
 
                       return (

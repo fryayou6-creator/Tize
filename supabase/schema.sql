@@ -209,16 +209,18 @@ create policy "Admin ka rejte oswa mete demann ajou"
     exists (select 1 from public.profiles where id = auth.uid() and is_admin = true)
   );
 
--- 4. RPC: create_room(p_stake, p_code, p_is_public)
+-- 4. RPC: create_room(p_stake, p_code, p_is_public, p_is_free)
 -- Verifye balans lan, bloke miz jwè ki kreye chanm nan (atomik), epi kreye chanm nan.
--- Si p_is_public = true, li mete expires_at = now() + 5 minit (Defi Piblik).
--- Si p_is_public = false (defo), chanm nan rete prive pou 2 zanmi ki pataje kòd la.
+-- Si p_is_public = true, li mete expires_at = now() + 5 minit (Defi Piblik — pari HTG sèlman).
+-- Si p_is_public = false ak p_is_free = true, chanm prive a gratis (0 HTG, pa dedwi balans).
 drop function if exists public.create_room(integer, text);
+drop function if exists public.create_room(integer, text, boolean);
 
 create or replace function public.create_room(
   p_stake integer,
   p_code text,
-  p_is_public boolean default false
+  p_is_public boolean default false,
+  p_is_free boolean default false
 )
 returns jsonb
 language plpgsql
@@ -230,23 +232,31 @@ declare
   v_profile public.profiles%rowtype;
   v_room public.rooms%rowtype;
   v_code text;
+  v_stake integer;
   v_pot integer;
   v_fee integer;
   v_payout integer;
   v_new_balance integer;
   v_is_public boolean := coalesce(p_is_public, false);
+  v_is_free boolean := coalesce(p_is_free, false) and not coalesce(p_is_public, false);
   v_expires_at timestamptz := case when v_is_public then now() + interval '5 minutes' else null end;
 begin
   if v_uid is null then
     raise exception 'Ou dwe konekte anvan ou kreye yon chanm.';
   end if;
 
-  if v_is_public and (p_stake is null or p_stake < 250) then
+  v_stake := case when v_is_free then 0 else p_stake end;
+
+  if v_is_public and (v_stake is null or v_stake < 250) then
     raise exception 'Miz minimòm nan pou Defi Piblik se 250 HTG.';
   end if;
 
-  if not v_is_public and (p_stake is null or (p_stake <> 0 and p_stake < 250)) then
+  if not v_is_public and not v_is_free and (v_stake is null or (v_stake <> 0 and v_stake < 250)) then
     raise exception 'Miz minimòm nan se 250 HTG (oswa 0 HTG pou Pati Prive Gratis).';
+  end if;
+
+  if not v_is_public and v_stake = 0 then
+    v_is_free := true;
   end if;
 
   v_code := upper(regexp_replace(trim(coalesce(p_code, '')), '\s+', '', 'g'));
@@ -278,21 +288,22 @@ begin
     raise exception 'Ou deja gen yon defi aktif. Anile li anvan ou kreye yon lòt.';
   end if;
 
-  if p_stake > 0 then
-    if v_profile.balance < p_stake then
+  if not v_is_free and v_stake > 0 then
+    if v_profile.balance < v_stake then
       raise exception 'Ou pa gen ase kòb nan balans ou (% HTG) pou miz sa a.', v_profile.balance;
     end if;
 
-    v_pot := p_stake * 2;
+    v_pot := v_stake * 2;
     v_fee := round(v_pot * 0.10);
     v_payout := v_pot - v_fee;
 
     update public.profiles
-    set balance = balance - p_stake
+    set balance = balance - v_stake
     where id = v_uid
     returning balance into v_new_balance;
   else
     -- Pati Prive Gratis (0 HTG): pa dedwi okenn balans HTG
+    v_stake := 0;
     v_pot := 0;
     v_fee := 0;
     v_payout := 0;
@@ -320,7 +331,7 @@ begin
     v_code,
     v_uid,
     coalesce(v_profile.username, 'Nwa'),
-    p_stake,
+    v_stake,
     v_pot,
     v_fee,
     v_payout,
@@ -342,8 +353,8 @@ begin
 end;
 $$;
 
-revoke execute on function public.create_room(integer, text, boolean) from public, anon;
-grant execute on function public.create_room(integer, text, boolean) to authenticated;
+revoke execute on function public.create_room(integer, text, boolean, boolean) from public, anon;
+grant execute on function public.create_room(integer, text, boolean, boolean) to authenticated;
 
 -- 5. RPC: join_room_by_code(p_code)
 -- Normalizasyon kòd la, verifikasyon balans + chanm plen/fèmen, debi atomik miz dezyèm jwè a (san doub debi).

@@ -23,6 +23,24 @@ function formatShortTimer(sec: number): string {
   return `${m}:${r.toString().padStart(2, '0')}`;
 }
 
+const CHALLENGE_DURATION_MS = 5 * 60 * 1000;
+
+function getDeadlineMs(
+  expiresAt: string | null | undefined,
+  createdAt: string | null | undefined,
+  fallbackStartMs: number
+): number {
+  if (expiresAt) {
+    const parsed = new Date(expiresAt).getTime();
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  if (createdAt) {
+    const parsed = new Date(createdAt).getTime();
+    if (Number.isFinite(parsed)) return parsed + CHALLENGE_DURATION_MS;
+  }
+  return fallbackStartMs + CHALLENGE_DURATION_MS;
+}
+
 export default function PublicChallengePopup({
   challenge,
   hostProfile,
@@ -32,20 +50,22 @@ export default function PublicChallengePopup({
   onDecline,
   onExpired,
 }: PublicChallengePopupProps) {
+  const [mountedAtMs] = useState<number>(() => Date.now());
   const [secondsLeft, setSecondsLeft] = useState<number>(() => {
-    if (!challenge.expires_at) return 300;
-    return Math.max(
-      0,
-      Math.ceil((new Date(challenge.expires_at).getTime() - Date.now()) / 1000)
-    );
+    const now = Date.now();
+    const deadlineMs = getDeadlineMs(challenge.expires_at, challenge.created_at, now);
+    return Math.max(0, Math.ceil((deadlineMs - now) / 1000));
   });
 
   useEffect(() => {
-    if (!challenge.expires_at) return;
-    const expiryMs = new Date(challenge.expires_at).getTime();
+    const deadlineMs = getDeadlineMs(
+      challenge.expires_at,
+      challenge.created_at,
+      mountedAtMs
+    );
 
     const tick = () => {
-      const rem = Math.max(0, Math.ceil((expiryMs - Date.now()) / 1000));
+      const rem = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
       setSecondsLeft(rem);
       if (rem === 0) {
         onExpired(challenge.id);
@@ -58,7 +78,7 @@ export default function PublicChallengePopup({
       window.cancelAnimationFrame(rafId);
       window.clearInterval(id);
     };
-  }, [challenge.expires_at, challenge.id, onExpired]);
+  }, [challenge.expires_at, challenge.created_at, challenge.id, mountedAtMs, onExpired]);
 
   const creatorName = hostProfile?.username || challenge.host_username || 'Jwè Tizè';
 

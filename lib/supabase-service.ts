@@ -657,38 +657,32 @@ export async function createSupabaseRoom(
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const code = generateRoomCode();
-    let { data, error } = await supabase.rpc('create_room', {
-      p_stake: safeStake,
+    const { data, error: rpcErr } = await supabase.rpc('create_room', {
+      p_stake: isFreePrivate ? 0 : safeStake,
       p_code: code,
       p_is_public: isPublic,
+      p_is_free: isFreePrivate,
     });
+    let finalData = data;
+    let error = rpcErr;
 
-    // Safe compatibility fallback for PRIVATE rooms if DB still has 2-arg create_room
-    if (error && !isPublic) {
+    // Single safe compatibility fallback ONLY if DB schema still has old 3-arg create_room
+    if (error) {
       const lower = (error.message || '').toLowerCase();
-      if (lower.includes('p_is_public') || lower.includes('could not find the function')) {
+      if (lower.includes('p_is_free') || error.code === 'PGRST202') {
         const retry = await supabase.rpc('create_room', {
-          p_stake: safeStake,
+          p_stake: isFreePrivate ? 0 : safeStake,
           p_code: code,
+          p_is_public: isPublic,
         });
-        data = retry.data;
+        finalData = retry.data;
         error = retry.error;
-      }
-    } else if (error && isPublic) {
-      const lower = (error.message || '').toLowerCase();
-      if (lower.includes('p_is_public') || lower.includes('could not find the function')) {
-        console.error('[Tizè create_room public] RPC poko mete ajou:', error);
-        return {
-          room: null,
-          error:
-            'Fonksyon Supabase create_room poko mete ajou pou Defi Piblik (manke p_is_public). Kouri nouvo SQL la nan Supabase SQL Editor.',
-        };
       }
     }
 
     if (!error) {
-      if (data && typeof data === 'object') {
-        const rec = data as Record<string, unknown>;
+      if (finalData && typeof finalData === 'object') {
+        const rec = finalData as Record<string, unknown>;
         if (rec.ok === false) {
           const rpcErrorMsg =
             typeof rec.error === 'string' && rec.error.trim().length > 0
@@ -701,11 +695,11 @@ export async function createSupabaseRoom(
           };
         }
       }
-      const parsed = parseRoomRpcResponse(data);
+      const parsed = parseRoomRpcResponse(finalData);
       if (parsed.room) {
         return { room: parsed.room, newBalance: parsed.newBalance };
       }
-      console.error('[Tizè create_room] Repons RPC pa gen chanm valid:', data);
+      console.error('[Tizè create_room] Repons RPC pa gen chanm valid:', finalData);
       return {
         room: null,
         error: 'Sèvè a pa retounen enfòmasyon chanm nan. Eseye ankò.',
@@ -910,39 +904,58 @@ export async function fetchActivePublicChallenges(
 ): Promise<SupabaseRoom[]> {
   if (!supabase) return [];
 
-  const nowIso = new Date().toISOString();
+  // Do NOT filter in SQL on optional columns (like is_public or expires_at) that may not exist
+  // on older schemas. Query strictly status = 'waiting' + guest_id IS NULL, then filter safely.
   const { data, error } = await supabase
     .from('rooms')
     .select('*')
-    .eq('is_public', true)
     .eq('status', 'waiting')
     .is('guest_id', null)
-    .gt('expires_at', nowIso)
     .neq('host_id', excludeUserId)
     .order('created_at', { ascending: false })
-    .limit(25);
+    .limit(50);
 
   if (error) {
-    const lower = (error.message || '').toLowerCase();
-    if (lower.includes('is_public') || lower.includes('expires_at')) {
-      console.warn('[Tizè public challenges] Kolòn is_public/expires_at poko egziste nan rooms.');
-      return [];
-    }
     console.warn('[Tizè fetchActivePublicChallenges] Erè:', error.message);
     return [];
   }
 
   if (!Array.isArray(data)) return [];
-  return data
-    .map((row) => normalizeRoomRow(row as Record<string, unknown>))
-    .filter(
-      (r) =>
-        r.is_public === true &&
-        r.status === 'waiting' &&
-        !r.guest_id &&
-        r.host_id !== excludeUserId &&
-        (!r.expires_at || new Date(r.expires_at).getTime() > Date.now())
+  const nowMs = Date.now();
+  const results: SupabaseRoom[] = [];
+
+  for (const raw of data) {
+    const row = raw as Record<string, unknown>;
+    // Ensure neither guest_id nor legacy player_o is assigned
+    const hasGuest = Boolean(row.guest_id && String(row.guest_id).trim().length > 0);
+    const hasPlayerO = Boolean(row.player_o && String(row.player_o).trim().length > 0);
+    if (hasGuest || hasPlayerO) continue;
+
+    // Only check is_public when the column actually exists on the rooms row
+    const hasIsPublicCol = Object.prototype.hasOwnProperty.call(row, 'is_public');
+    if (hasIsPublicCol && row.is_public !== true) continue;
+
+    const normalized = normalizeRoomRow(row);
+    if (normalized.status !== 'waiting' || normalized.host_id === excludeUserId) {
+      continue;
+    }
+
+    // Expiry check using expires_at, falling back to created_at + 5 min when expires_at is absent
+    const expiryMs = normalized.expires_at
+      ? Date.parse(normalized.expires_at)
+      : normalized.created_at
+      ? Date.parse(normalized.created_at) + 5 * 60 * 1000
+      : NaN;
+    if (Number.isFinite(expiryMs) && expiryMs <= nowMs) {
+      continue;
+    }
+
+    results.push(
+      hasIsPublicCol ? normalized : { ...normalized, is_public: true }
     );
+  }
+
+  return results;
 }
 
 export async function fetchMyActivePublicChallenge(
@@ -1529,9 +1542,11 @@ export function subscribeToSupabaseRoom(
   };
 }
 
+// Subscribe to ALL changes (INSERT, UPDATE, DELETE) on public.rooms WITHOUT filtering
+// on optional columns like is_public. The caller MUST re-fetch the authoritative waiting list
+// instead of blindly removing items on Realtime events.
 export function subscribeToPublicChallenges(
-  onRoomEvent: (room: SupabaseRoom) => void,
-  onRoomDeleted?: (roomId: string) => void
+  onAnyRoomChange: () => void
 ): () => void {
   if (!supabase) return () => {};
 
@@ -1540,49 +1555,12 @@ export function subscribeToPublicChallenges(
     .on(
       'postgres_changes',
       {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'rooms',
-        filter: 'is_public=eq.true',
-      },
-      (payload) => {
-        if (payload.new) {
-          const room = normalizeRoomRow(payload.new as Record<string, unknown>);
-          if (room.is_public === true) {
-            onRoomEvent(room);
-          }
-        }
-      }
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: 'UPDATE',
-        schema: 'public',
-        table: 'rooms',
-        filter: 'is_public=eq.true',
-      },
-      (payload) => {
-        if (payload.new) {
-          const room = normalizeRoomRow(payload.new as Record<string, unknown>);
-          if (room.is_public === true) {
-            onRoomEvent(room);
-          }
-        }
-      }
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: 'DELETE',
+        event: '*',
         schema: 'public',
         table: 'rooms',
       },
-      (payload) => {
-        const oldRow = payload.old as Record<string, unknown> | null;
-        if (oldRow?.id && onRoomDeleted) {
-          onRoomDeleted(String(oldRow.id));
-        }
+      () => {
+        onAnyRoomChange();
       }
     )
     .subscribe();
