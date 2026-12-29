@@ -49,6 +49,7 @@ import {
   fetchProfileById,
   fetchProfilesByIds,
   fetchSupabaseRoomByCode,
+  fetchSupabaseServerTimeOffsetMs,
   finishFreeSupabaseRoom,
   forfeitFreeSupabaseRoomKeepalive,
   forfeitSupabaseRoom,
@@ -172,6 +173,8 @@ export default function TizeApp() {
   // Real-time Supabase Online room state
   const [activeRoom, setActiveRoom] = useState<SupabaseRoom | null>(null);
   const [roomProfiles, setRoomProfiles] = useState<Record<string, PlayerBadgeInfo>>({});
+  const [serverTimeOffsetMs, setServerTimeOffsetMs] = useState<number>(0);
+  const hasServerDateOffsetRef = useRef<boolean>(false);
 
   const botTimerRef = useRef<number | null>(null);
   const botWorkerRef = useRef<Worker | null>(null);
@@ -961,9 +964,29 @@ export default function TizeApp() {
         : activeRoom.host_id
       : null;
 
+  // Sync local device clock offset against Supabase server time for online Gomoku turns
+  const activeOnlineRoomIdForClock =
+    mode === 'bet_online' && activeRoom?.status === 'playing'
+      ? activeRoom.id
+      : null;
+
+  useEffect(() => {
+    if (!activeOnlineRoomIdForClock) return;
+    let cancelled = false;
+    void fetchSupabaseServerTimeOffsetMs().then((offset) => {
+      if (cancelled || offset === null || !Number.isFinite(offset)) return;
+      hasServerDateOffsetRef.current = true;
+      setServerTimeOffsetMs(offset);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeOnlineRoomIdForClock]);
+
   const { secondsLeft, isDanger } = useTurnTimer({
     turnStartedAt: activeRoom?.turn_started_at ?? activeRoom?.updated_at ?? null,
     durationSeconds: 45,
+    serverTimeOffsetMs,
     currentTurnUserId: onlineCurrentTurnUserId,
     myUserId: profile?.id ?? null,
     opponentUserId: onlineOpponentUserId,
@@ -1560,6 +1583,29 @@ export default function TizeApp() {
             if (!res.ok) {
               showErrorToast(
                 res.error || 'Nou pa rive voye kou sa a sou sèvè Supabase la.'
+              );
+              return res;
+            }
+            if (res.serverTurnStartedAt || res.serverUpdatedAt) {
+              const serverTs = res.serverTurnStartedAt ?? res.serverUpdatedAt ?? null;
+              if (serverTs && !hasServerDateOffsetRef.current) {
+                const parsed = Date.parse(serverTs);
+                if (Number.isFinite(parsed) && parsed > 0) {
+                  const diff = parsed - Date.now();
+                  if (Math.abs(diff) > 2000) {
+                    setServerTimeOffsetMs(diff);
+                  }
+                }
+              }
+              setActiveRoom((prev) =>
+                prev && prev.id === roomSnap.id
+                  ? {
+                      ...prev,
+                      turn_started_at:
+                        res.serverTurnStartedAt ?? prev.turn_started_at,
+                      updated_at: res.serverUpdatedAt ?? prev.updated_at,
+                    }
+                  : prev
               );
             }
             return res;

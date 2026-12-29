@@ -1093,47 +1093,89 @@ export async function fetchSupabaseRoomByCode(
   return { room: normalizeRoomRow(data as Record<string, unknown>) };
 }
 
+export async function fetchSupabaseServerTimeOffsetMs(): Promise<number | null> {
+  if (!supabaseUrl || !supabaseAnonKey || typeof fetch !== 'function') {
+    return null;
+  }
+
+  try {
+    const endpoint = `${supabaseUrl.replace(/\/$/, '')}/rest/v1/`;
+    const t0 = Date.now();
+    const res = await fetch(endpoint, {
+      method: 'HEAD',
+      cache: 'no-store',
+      headers: {
+        apikey: supabaseAnonKey,
+      },
+    });
+    const t1 = Date.now();
+    const dateHeader = res.headers.get('date');
+    if (!dateHeader) return null;
+    const serverMs = Date.parse(dateHeader);
+    if (!Number.isFinite(serverMs) || serverMs <= 0) return null;
+    const localMid = (t0 + t1) / 2;
+    return Math.round(serverMs - localMid);
+  } catch {
+    return null;
+  }
+}
+
 export async function appendSupabaseMove(
   roomId: string,
   nextMoves: OnlineRoomMove[],
   nextTurn: Player
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{
+  ok: boolean;
+  error?: string;
+  serverTurnStartedAt?: string | null;
+  serverUpdatedAt?: string | null;
+}> {
   if (!supabase) return { ok: false, error: SUPABASE_MISSING_CONFIG_MSG };
 
-  const nowIso = new Date().toISOString();
-  const { error } = await supabase
+  // Do NOT send client-side turn_started_at / updated_at; let Supabase set now() server-side
+  const { data, error } = await supabase
     .from('rooms')
     .update({
       moves: nextMoves,
       current_turn: nextTurn,
-      turn_started_at: nowIso,
-      updated_at: nowIso,
     })
-    .eq('id', roomId);
+    .eq('id', roomId)
+    .select('turn_started_at, updated_at')
+    .maybeSingle();
 
   if (error) {
     const lower = (error.message || '').toLowerCase();
     // Fallback if turn_started_at column hasn't been added yet
     if (lower.includes('turn_started_at')) {
-      const { error: retryError } = await supabase
+      const { data: retryData, error: retryError } = await supabase
         .from('rooms')
         .update({
           moves: nextMoves,
           current_turn: nextTurn,
-          updated_at: nowIso,
         })
-        .eq('id', roomId);
+        .eq('id', roomId)
+        .select('updated_at')
+        .maybeSingle();
       if (retryError) {
         console.error('[Tizè appendSupabaseMove retry] Erè:', retryError);
         return { ok: false, error: retryError.message };
       }
-      return { ok: true };
+      const retryRow = retryData as Record<string, unknown> | null;
+      return {
+        ok: true,
+        serverUpdatedAt: retryRow?.updated_at ? String(retryRow.updated_at) : null,
+      };
     }
     console.error('[Tizè appendSupabaseMove] Erè:', error);
     return { ok: false, error: error.message };
   }
 
-  return { ok: true };
+  const row = data as Record<string, unknown> | null;
+  return {
+    ok: true,
+    serverTurnStartedAt: row?.turn_started_at ? String(row.turn_started_at) : null,
+    serverUpdatedAt: row?.updated_at ? String(row.updated_at) : null,
+  };
 }
 
 export async function settleSupabaseRoom(

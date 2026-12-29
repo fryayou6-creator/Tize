@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 interface UseTurnTimerParams {
   turnStartedAt: string | null;
   durationSeconds?: number;
+  serverTimeOffsetMs?: number;
   currentTurnUserId: string | null;
   myUserId: string | null;
   opponentUserId: string | null;
@@ -15,6 +16,7 @@ interface UseTurnTimerParams {
 export function useTurnTimer({
   turnStartedAt,
   durationSeconds = 45,
+  serverTimeOffsetMs = 0,
   currentTurnUserId,
   myUserId,
   opponentUserId,
@@ -28,15 +30,16 @@ export function useTurnTimer({
       return;
     }
 
+    const safeOffsetMs = Number.isFinite(serverTimeOffsetMs) ? serverTimeOffsetMs : 0;
     const parsedStart = new Date(turnStartedAt).getTime();
-    const nowInit = Date.now();
-    // Guard against stale waiting-room timestamps or device/server clock skew
-    // so a freshly mounted turn never immediately expires at 0s.
+    const effectiveNowInit = Date.now() + safeOffsetMs;
+    // Guard against stale waiting-room timestamps or unexpected clock skew
+    // relative to server time so a freshly mounted turn never starts expired.
     const effectiveStartMs =
       !Number.isFinite(parsedStart) ||
-      nowInit - parsedStart >= durationSeconds * 1000 ||
-      parsedStart > nowInit + 5000
-        ? nowInit
+      effectiveNowInit - parsedStart >= durationSeconds * 1000 ||
+      parsedStart > effectiveNowInit + 5000
+        ? effectiveNowInit
         : parsedStart;
 
     let cancelled = false;
@@ -45,8 +48,9 @@ export function useTurnTimer({
 
     const tick = async () => {
       if (cancelled) return;
-      const elapsedSec = Math.max(0, Math.floor((Date.now() - effectiveStartMs) / 1000));
-      const remaining = Math.max(0, durationSeconds - elapsedSec);
+      const effectiveNow = Date.now() + safeOffsetMs;
+      const elapsedSec = Math.max(0, Math.floor((effectiveNow - effectiveStartMs) / 1000));
+      const remaining = Math.min(durationSeconds, Math.max(0, durationSeconds - elapsedSec));
 
       setSecondsLeft(remaining);
 
@@ -79,6 +83,7 @@ export function useTurnTimer({
   }, [
     turnStartedAt,
     durationSeconds,
+    serverTimeOffsetMs,
     currentTurnUserId,
     myUserId,
     opponentUserId,
@@ -86,8 +91,10 @@ export function useTurnTimer({
     onTimeoutForfeit,
   ]);
 
+  const clampedSecondsLeft = Math.min(durationSeconds, Math.max(0, secondsLeft));
+
   return {
-    secondsLeft,
-    isDanger: !isGameOver && secondsLeft <= 10,
+    secondsLeft: clampedSecondsLeft,
+    isDanger: !isGameOver && clampedSecondsLeft <= 10,
   };
 }
