@@ -25,6 +25,15 @@ import {
 import { formatHTG } from '@/lib/types';
 import DominoTileView from './DominoTileView';
 
+export interface DominoRoundTransition {
+  completedRound: number;
+  nextRound: number;
+  hostScore: number;
+  guestScore: number;
+  winnerText: string;
+  countdown: number;
+}
+
 interface DominoBoardProps {
   mode: DominoMode;
   isOnline: boolean;
@@ -47,6 +56,9 @@ interface DominoBoardProps {
   isMyTurn: boolean;
   turnStartedAtMs: number;
   turnDurationSeconds?: number;
+  serverTimeOffsetMs?: number;
+  isHydrated?: boolean;
+  roundTransition?: DominoRoundTransition | null;
   currentTurnName?: string;
   status: 'playing' | 'round_over' | 'finished' | 'forfeited' | 'draw';
   matchResult?: 'win' | 'loss' | 'draw' | null;
@@ -363,6 +375,9 @@ export default function DominoBoard({
   isMyTurn,
   turnStartedAtMs,
   turnDurationSeconds = TURN_DURATION_SECONDS,
+  serverTimeOffsetMs = 0,
+  isHydrated = true,
+  roundTransition = null,
   currentTurnName,
   status,
   matchResult,
@@ -436,33 +451,52 @@ export default function DominoBoard({
     Number.isFinite(turnDurationSeconds) && turnDurationSeconds > 0
       ? turnDurationSeconds
       : TURN_DURATION_SECONDS;
-  const safeTurnStart =
-    Number.isFinite(turnStartedAtMs) && turnStartedAtMs > 0
-      ? turnStartedAtMs
-      : nowMs;
-  const remainingSeconds = Math.max(
-    0,
-    Math.ceil((safeTurnStart + safeDuration * 1000 - nowMs) / 1000)
-  );
-  const isDanger = status === 'playing' && remainingSeconds <= 8;
+  const safeOffsetMs = Number.isFinite(serverTimeOffsetMs) ? serverTimeOffsetMs : 0;
+  const effectiveNow = nowMs + safeOffsetMs;
+  const hasValidTurnStart = Number.isFinite(turnStartedAtMs) && turnStartedAtMs > 0;
+  const timerReady = isHydrated && hasValidTurnStart;
+  const rawRemainingSeconds = timerReady
+    ? Math.ceil((turnStartedAtMs + safeDuration * 1000 - effectiveNow) / 1000)
+    : safeDuration;
+  const remainingSeconds = Math.min(safeDuration, Math.max(0, rawRemainingSeconds));
+  const isTransitionBlocked = Boolean(roundTransition) && status === 'playing';
+  const isDanger = status === 'playing' && timerReady && !isTransitionBlocked && remainingSeconds <= 8;
 
+  // Enforce a 1.5s grace period after 0s and never claim before room/board hydration
   useEffect(() => {
-    if (status !== 'playing' || !onTurnTimeout) return;
-    if (remainingSeconds <= 0) {
-      onTurnTimeout();
+    if (
+      status !== 'playing' ||
+      !onTurnTimeout ||
+      !timerReady ||
+      isTransitionBlocked ||
+      remainingSeconds > 0
+    ) {
+      return;
     }
-  }, [status, remainingSeconds, onTurnTimeout]);
 
-  const canPlayAny = isMyTurn && status === 'playing' && hasAnyLegalMove(hand, leftEnd, rightEnd);
+    const graceId = window.setTimeout(() => {
+      onTurnTimeout();
+    }, 1500);
+
+    return () => window.clearTimeout(graceId);
+  }, [status, onTurnTimeout, timerReady, isTransitionBlocked, remainingSeconds, turnStartedAtMs]);
+
+  const canPlayAny =
+    isMyTurn &&
+    status === 'playing' &&
+    !isTransitionBlocked &&
+    hasAnyLegalMove(hand, leftEnd, rightEnd);
   const canDraw =
     isMyTurn &&
     status === 'playing' &&
+    !isTransitionBlocked &&
     mode === 'draw' &&
     !canPlayAny &&
     boneyardCount > 0;
   const canPass =
     isMyTurn &&
     status === 'playing' &&
+    !isTransitionBlocked &&
     !canPlayAny &&
     (mode === 'block' || boneyardCount === 0);
 
@@ -471,12 +505,12 @@ export default function DominoBoard({
       ? hand[selectedIndex]
       : null;
   const selectedSides =
-    selectedTile && status === 'playing' && isMyTurn
+    selectedTile && status === 'playing' && isMyTurn && !isTransitionBlocked
       ? getLegalSides(selectedTile, leftEnd, rightEnd)
       : [];
 
   const handleTileClick = (index: number) => {
-    if (status !== 'playing' || !isMyTurn || actionBusy) return;
+    if (status !== 'playing' || !isMyTurn || actionBusy || isTransitionBlocked) return;
     const tile = hand[index];
     if (!tile) return;
     const sides = getLegalSides(tile, leftEnd, rightEnd);
@@ -493,7 +527,7 @@ export default function DominoBoard({
   };
 
   const handleChooseSide = (side: DominoSide) => {
-    if (selectedIndex === null || actionBusy) return;
+    if (selectedIndex === null || actionBusy || isTransitionBlocked) return;
     const idx = selectedIndex;
     setSelectedIndex(null);
     void onPlayTile(idx, side);
@@ -649,6 +683,37 @@ export default function DominoBoard({
             </div>
           )}
         </div>
+
+        {/* Online Round Transition Overlay (3-2-1 Countdown) */}
+        {isTransitionBlocked && roundTransition && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="absolute inset-0 z-25 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="w-full max-w-sm rounded-2xl bg-[#141418] border border-emerald-500/45 p-6 text-center space-y-4 shadow-2xl">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-500/15 border border-emerald-400/40 font-mono text-3xl font-extrabold text-emerald-400">
+                {roundTransition.countdown}
+              </div>
+              <p className="text-sm font-bold text-emerald-400">
+                Manch {roundTransition.completedRound} fini · Skò{' '}
+                {roundTransition.hostScore} – {roundTransition.guestScore}
+              </p>
+              <p className="text-base font-bold text-white leading-snug">
+                {roundTransition.winnerText}
+              </p>
+              <p className="text-xs font-medium text-[#a1a1aa]">
+                Manch {roundTransition.nextRound} ap kòmanse nan{' '}
+                <strong className="text-white font-mono">
+                  {roundTransition.countdown}s
+                </strong>
+                ...
+              </p>
+            </div>
+          </motion.div>
+        )}
 
         {/* Round Over Overlay */}
         {status === 'round_over' && (
@@ -844,7 +909,7 @@ export default function DominoBoard({
             ) : (
               hand.map((tile, idx) => {
                 const sides =
-                  isMyTurn && status === 'playing'
+                  isMyTurn && status === 'playing' && !isTransitionBlocked
                     ? getLegalSides(tile, leftEnd, rightEnd)
                     : [];
                 const isPlayable = sides.length > 0;
@@ -856,8 +921,14 @@ export default function DominoBoard({
                     size="md"
                     playable={isPlayable}
                     selected={selectedIndex === idx}
-                    dimmed={isMyTurn && status === 'playing' && !isPlayable}
-                    disabled={!isMyTurn || !isPlayable || actionBusy || status !== 'playing'}
+                    dimmed={isMyTurn && status === 'playing' && !isTransitionBlocked && !isPlayable}
+                    disabled={
+                      !isMyTurn ||
+                      !isPlayable ||
+                      actionBusy ||
+                      status !== 'playing' ||
+                      isTransitionBlocked
+                    }
                     onClick={() => handleTileClick(idx)}
                   />
                 );
