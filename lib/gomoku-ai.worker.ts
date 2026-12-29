@@ -1,4 +1,5 @@
 import { computeBotMove } from './gomoku-ai';
+import { computeUnbeatableMove } from './gomokuEngine';
 import { BotDifficulty, Player } from './types';
 
 interface WorkerRequest {
@@ -15,7 +16,10 @@ interface WorkerResponse {
 
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const { requestId, board, botPlayer, difficulty } = event.data;
-  const move = computeBotMove(board, botPlayer, difficulty);
+  const move =
+    difficulty === 'unbeatable'
+      ? computeUnbeatableMove(board, botPlayer)
+      : computeBotMove(board, botPlayer, difficulty);
   const response: WorkerResponse = { requestId, move };
   self.postMessage(response);
 };

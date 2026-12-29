@@ -13,6 +13,10 @@ import {
 } from 'lucide-react';
 import { computeBotMove } from '@/lib/gomoku-ai';
 import {
+  checkExactFiveWinAtMove,
+  computeUnbeatableMove,
+} from '@/lib/gomokuEngine';
+import {
   checkWinAtMove,
   checkWinnerFromMoves,
   computeBetBreakdown,
@@ -1610,7 +1614,12 @@ export default function TizeApp() {
         );
       }
 
-      const winResult = checkWinAtMove(nextBoard, row, col, movingPlayer);
+      const isUnbeatableExactFive =
+        mode === 'bet_bot' ||
+        (mode === 'free_bot' && difficulty === 'unbeatable');
+      const winResult = isUnbeatableExactFive
+        ? checkExactFiveWinAtMove(nextBoard, row, col, movingPlayer)
+        : checkWinAtMove(nextBoard, row, col, movingPlayer);
       if (winResult && (mode !== 'bet_online' || moveNumber >= 9)) {
         void recordMatchAndSettle(
           winResult.winner,
@@ -2035,7 +2044,10 @@ export default function TizeApp() {
 
     const runFallback = (boardCopy: Int8Array) => {
       if (botRequestIdRef.current !== requestId || outcomeRef.current) return;
-      const move = computeBotMove(boardCopy, botColorActive, aiDiff);
+      const move =
+        aiDiff === 'unbeatable'
+          ? computeUnbeatableMove(boardCopy, botColorActive)
+          : computeBotMove(boardCopy, botColorActive, aiDiff);
       if (botRequestIdRef.current !== requestId || outcomeRef.current) return;
       applyMove(move.row, move.col, botColorActive, false);
     };
