@@ -901,61 +901,60 @@ export async function respondToPublicChallenge(
 
 export async function fetchActivePublicChallenges(
   excludeUserId: string
-): Promise<SupabaseRoom[]> {
-  if (!supabase) return [];
+): Promise<SupabaseRoom[] | null> {
+  if (!supabase) return null;
 
-  // Do NOT filter in SQL on optional columns (like is_public or expires_at) that may not exist
-  // on older schemas. Query strictly status = 'waiting' + guest_id IS NULL, then filter safely.
-  const { data, error } = await supabase
-    .from('rooms')
-    .select('*')
-    .eq('status', 'waiting')
-    .is('guest_id', null)
-    .neq('host_id', excludeUserId)
-    .order('created_at', { ascending: false })
-    .limit(50);
+  try {
+    // Do NOT filter in SQL on optional columns (like is_public or expires_at) that may not exist
+    // on older schemas. Query strictly status = 'waiting' + guest_id IS NULL, then filter safely.
+    const { data, error } = await supabase
+      .from('rooms')
+      .select('*')
+      .eq('status', 'waiting')
+      .is('guest_id', null)
+      .neq('host_id', excludeUserId)
+      .order('created_at', { ascending: false })
+      .limit(50);
 
-  if (error) {
-    console.warn('[Tizè fetchActivePublicChallenges] Erè:', error.message);
-    return [];
-  }
-
-  if (!Array.isArray(data)) return [];
-  const nowMs = Date.now();
-  const results: SupabaseRoom[] = [];
-
-  for (const raw of data) {
-    const row = raw as Record<string, unknown>;
-    // Ensure neither guest_id nor legacy player_o is assigned
-    const hasGuest = Boolean(row.guest_id && String(row.guest_id).trim().length > 0);
-    const hasPlayerO = Boolean(row.player_o && String(row.player_o).trim().length > 0);
-    if (hasGuest || hasPlayerO) continue;
-
-    // Only check is_public when the column actually exists on the rooms row
-    const hasIsPublicCol = Object.prototype.hasOwnProperty.call(row, 'is_public');
-    if (hasIsPublicCol && row.is_public !== true) continue;
-
-    const normalized = normalizeRoomRow(row);
-    if (normalized.status !== 'waiting' || normalized.host_id === excludeUserId) {
-      continue;
+    if (error) {
+      console.warn('[Tizè fetchActivePublicChallenges] Erè:', error.message);
+      return null;
     }
 
-    // Expiry check using expires_at, falling back to created_at + 5 min when expires_at is absent
-    const expiryMs = normalized.expires_at
-      ? Date.parse(normalized.expires_at)
-      : normalized.created_at
-      ? Date.parse(normalized.created_at) + 5 * 60 * 1000
-      : NaN;
-    if (Number.isFinite(expiryMs) && expiryMs <= nowMs) {
-      continue;
+    if (!Array.isArray(data)) return null;
+    const results: SupabaseRoom[] = [];
+
+    for (const raw of data) {
+      const row = raw as Record<string, unknown>;
+      // Ensure neither guest_id nor legacy player_o is assigned
+      const hasGuest = Boolean(row.guest_id && String(row.guest_id).trim().length > 0);
+      const hasPlayerO = Boolean(row.player_o && String(row.player_o).trim().length > 0);
+      if (hasGuest || hasPlayerO) continue;
+
+      // Only skip if is_public column exists AND is explicitly false.
+      // Keep rows where is_public is undefined, null, or true.
+      const hasIsPublicCol = Object.prototype.hasOwnProperty.call(row, 'is_public');
+      if (hasIsPublicCol && row.is_public === false) continue;
+
+      const normalized = normalizeRoomRow(row);
+      if (
+        normalized.status !== 'waiting' ||
+        normalized.guest_id ||
+        normalized.host_id === excludeUserId
+      ) {
+        continue;
+      }
+
+      results.push(
+        normalized.is_public === true ? normalized : { ...normalized, is_public: true }
+      );
     }
 
-    results.push(
-      hasIsPublicCol ? normalized : { ...normalized, is_public: true }
-    );
+    return results;
+  } catch (err) {
+    console.warn('[Tizè fetchActivePublicChallenges] Eksepsyon:', err);
+    return null;
   }
-
-  return results;
 }
 
 export async function fetchMyActivePublicChallenge(
@@ -1543,10 +1542,10 @@ export function subscribeToSupabaseRoom(
 }
 
 // Subscribe to ALL changes (INSERT, UPDATE, DELETE) on public.rooms WITHOUT filtering
-// on optional columns like is_public. The caller MUST re-fetch the authoritative waiting list
-// instead of blindly removing items on Realtime events.
+// on optional columns like is_public. The caller re-fetches the authoritative waiting list
+// and only removes a room immediately when payload.eventType === 'DELETE'.
 export function subscribeToPublicChallenges(
-  onAnyRoomChange: () => void
+  onAnyRoomChange: (deletedId?: string) => void
 ): () => void {
   if (!supabase) return () => {};
 
@@ -1559,7 +1558,16 @@ export function subscribeToPublicChallenges(
         schema: 'public',
         table: 'rooms',
       },
-      () => {
+      (payload) => {
+        if (payload.eventType === 'DELETE') {
+          const oldRow = payload.old as Record<string, unknown> | null;
+          const deletedId =
+            oldRow && oldRow.id !== undefined && oldRow.id !== null
+              ? String(oldRow.id)
+              : undefined;
+          onAnyRoomChange(deletedId);
+          return;
+        }
         onAnyRoomChange();
       }
     )

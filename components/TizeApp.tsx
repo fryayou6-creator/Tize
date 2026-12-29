@@ -1370,7 +1370,9 @@ export default function TizeApp() {
         }
         setPublicPopupError(realErr);
         const refreshed = await fetchActivePublicChallenges(currProfile.id);
-        setIncomingPublicChallenges(refreshed);
+        if (refreshed !== null) {
+          setIncomingPublicChallenges(refreshed);
+        }
         return;
       }
 
@@ -1502,25 +1504,18 @@ export default function TizeApp() {
     setPublicPopupError('');
     try {
       const list = await fetchActivePublicChallenges(currProfile.id);
-      const now = Date.now();
-      setPopupClockMs(now);
+      if (list === null) {
+        return;
+      }
+      setPopupClockMs(Date.now());
       setHiddenListChallengeIds([]);
       setIncomingPublicChallenges(
-        list.filter((r) => {
-          if (r.status !== 'waiting') return false;
-          if (r.guest_id) return false;
-          if (r.host_id === currProfile.id) return false;
-          if (r.expires_at) {
-            const exp = new Date(r.expires_at).getTime();
-            if (Number.isFinite(exp) && exp <= now) return false;
-          } else if (r.created_at) {
-            const created = new Date(r.created_at).getTime();
-            if (Number.isFinite(created) && created + 5 * 60 * 1000 <= now) {
-              return false;
-            }
-          }
-          return true;
-        })
+        list.filter(
+          (r) =>
+            r.status === 'waiting' &&
+            !r.guest_id &&
+            r.host_id !== currProfile.id
+        )
       );
     } finally {
       setIsRefreshingChallenges(false);
@@ -1917,29 +1912,19 @@ export default function TizeApp() {
     let cancelled = false;
     let refetchTimer: number | null = null;
 
-    const filterValid = (list: SupabaseRoom[], now: number) =>
-      list.filter((r) => {
-        if (r.status !== 'waiting') return false;
-        if (r.guest_id) return false;
-        if (r.host_id === signedInUserId) return false;
-        if (r.expires_at) {
-          const exp = new Date(r.expires_at).getTime();
-          if (Number.isFinite(exp) && exp <= now) return false;
-        } else if (r.created_at) {
-          const created = new Date(r.created_at).getTime();
-          if (Number.isFinite(created) && created + 5 * 60 * 1000 <= now) {
-            return false;
-          }
-        }
-        return true;
-      });
+    const filterValid = (list: SupabaseRoom[]) =>
+      list.filter(
+        (r) =>
+          r.status === 'waiting' &&
+          !r.guest_id &&
+          r.host_id !== signedInUserId
+      );
 
     const syncActivePublic = async () => {
       const list = await fetchActivePublicChallenges(signedInUserId);
-      if (cancelled) return;
-      const now = Date.now();
-      setPopupClockMs(now);
-      setIncomingPublicChallenges(filterValid(list, now));
+      if (cancelled || list === null) return;
+      setPopupClockMs(Date.now());
+      setIncomingPublicChallenges(filterValid(list));
     };
 
     const scheduleRefetch = () => {
@@ -1955,8 +1940,15 @@ export default function TizeApp() {
 
     void syncActivePublic();
 
-    // Always re-fetch authoritative waiting list after any INSERT/UPDATE/DELETE
-    const unsubscribe = subscribeToPublicChallenges(() => {
+    // Only remove immediately on a confirmed DELETE; otherwise preserve last valid list
+    // and re-fetch authoritative waiting rooms after INSERT/UPDATE/DELETE.
+    const unsubscribe = subscribeToPublicChallenges((deletedId) => {
+      if (cancelled) return;
+      if (deletedId) {
+        setIncomingPublicChallenges((prev) =>
+          prev.filter((r) => r.id !== deletedId)
+        );
+      }
       scheduleRefetch();
     });
 
