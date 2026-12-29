@@ -100,6 +100,7 @@ import PublicChallengePopup from './PublicChallengePopup';
 import ResultModal from './ResultModal';
 import RulesModal from './RulesModal';
 import WalletModal from './WalletModal';
+import DominoWorkspace from './domino/DominoWorkspace';
 
 type ActiveConfirm = {
   action: 'restart' | 'menu';
@@ -122,6 +123,8 @@ export default function TizeApp() {
 
   // Navigation & modals
   const [screen, setScreen] = useState<ScreenView>('menu');
+  const [activeGame, setActiveGame] = useState<'gomoku' | 'domino'>('gomoku');
+  const [dominoMatchOpen, setDominoMatchOpen] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showAuth, setShowAuth] = useState(false);
@@ -2383,10 +2386,13 @@ export default function TizeApp() {
     )}`;
   })();
 
+  const isDominoBoardActive =
+    screen === 'menu' && activeGame === 'domino' && dominoMatchOpen;
+
   return (
     <div
       className={`min-h-dvh flex flex-col bg-[#0b0b0d] text-white ${
-        screen === 'playing' ? 'h-dvh overflow-hidden' : ''
+        screen === 'playing' || isDominoBoardActive ? 'h-dvh overflow-hidden' : ''
       }`}
     >
       <Header
@@ -2422,6 +2428,64 @@ export default function TizeApp() {
       )}
 
       {screen === 'menu' ? (
+        <>
+          {!dominoMatchOpen && (
+            <div className="border-b border-white/[0.08] bg-[#0b0b0d]/95">
+              <div className="mx-auto max-w-6xl px-4 sm:px-6 pt-3 pb-3 flex items-center justify-center sm:justify-start">
+                <div
+                  role="tablist"
+                  aria-label="Chwazi jwèt la"
+                  className="inline-grid grid-cols-2 gap-1 rounded-xl bg-[#141418] p-1 border border-white/[0.08]"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeGame === 'gomoku'}
+                    onClick={() => setActiveGame('gomoku')}
+                    className={`h-10 min-w-[124px] px-5 rounded-lg text-sm font-bold transition whitespace-nowrap ${
+                      activeGame === 'gomoku'
+                        ? 'bg-[#e50914] text-white shadow-sm'
+                        : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    Gomoku
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeGame === 'domino'}
+                    onClick={() => setActiveGame('domino')}
+                    className={`h-10 min-w-[124px] px-5 rounded-lg text-sm font-bold transition whitespace-nowrap ${
+                      activeGame === 'domino'
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    Domino
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeGame === 'domino' ? (
+            <DominoWorkspace
+              profile={profile}
+              balance={displayBalance}
+              onOpenAuth={() => setShowAuth(true)}
+              onOpenWallet={(tab) => {
+                if (!requireAuth('Konekte oswa kreye yon kont pou fè depo oswa retrè.')) return;
+                setWalletModalTab(tab);
+              }}
+              onRefreshProfile={() => {
+                const curr = profileRef.current;
+                if (!curr) return;
+                void refreshProfileAndTransactions(curr.id, curr.email);
+              }}
+              onToastError={showErrorToast}
+              onMatchActiveChange={setDominoMatchOpen}
+            />
+          ) : (
         <MainMenu
           balance={displayBalance}
           history={history}
@@ -2481,6 +2545,8 @@ export default function TizeApp() {
             setShowHistory(true);
           }}
         />
+          )}
+        </>
       ) : (
         <div className="flex-1 min-h-0 flex flex-col">
           {/* Compact Game HUD Strip */}
