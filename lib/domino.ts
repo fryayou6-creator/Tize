@@ -4,6 +4,7 @@ export type DominoRoomStatus =
   | 'waiting'
   | 'playing'
   | 'finished'
+  | 'forfeited'
   | 'draw'
   | 'cancelled'
   | 'expired';
@@ -29,6 +30,7 @@ export interface DominoRoom {
   left_end: number | null;
   right_end: number | null;
   current_turn: string | null;
+  current_turn_id: string | null;
   boneyard_count: number;
   host_score: number;
   guest_score: number;
@@ -37,11 +39,28 @@ export interface DominoRoom {
   winner_id: string | null;
   winner_username: string | null;
   turn_started_at: string | null;
+  turn_duration_seconds: number;
+  ended_reason?: string | null;
+  forfeited_by?: string | null;
   created_at: string | null;
   updated_at: string | null;
   finished_at: string | null;
   last_action?: string | null;
   consecutive_passes?: number;
+}
+
+export function isDominoRoomActive(status: DominoRoomStatus | null | undefined): boolean {
+  return status === 'waiting' || status === 'playing';
+}
+
+export function isDominoRoomEnded(status: DominoRoomStatus | null | undefined): boolean {
+  return (
+    status === 'finished' ||
+    status === 'forfeited' ||
+    status === 'draw' ||
+    status === 'cancelled' ||
+    status === 'expired'
+  );
 }
 
 export interface LocalDominoState {

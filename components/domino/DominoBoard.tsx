@@ -46,7 +46,9 @@ interface DominoBoardProps {
   boneyardCount: number;
   isMyTurn: boolean;
   turnStartedAtMs: number;
-  status: 'playing' | 'round_over' | 'finished' | 'draw';
+  turnDurationSeconds?: number;
+  currentTurnName?: string;
+  status: 'playing' | 'round_over' | 'finished' | 'forfeited' | 'draw';
   matchResult?: 'win' | 'loss' | 'draw' | null;
   resultMessage?: string;
   actionBusy: boolean;
@@ -54,6 +56,8 @@ interface DominoBoardProps {
   onPlayTile: (tileIndex: number, side: DominoSide) => Promise<void> | void;
   onDrawTile: () => Promise<void> | void;
   onPassTurn: () => Promise<void> | void;
+  onTurnTimeout?: () => void;
+  onForfeit?: () => Promise<void> | void;
   onNextRound?: () => void;
   onReplay?: () => void;
   onBackToLobby: () => void;
@@ -358,6 +362,8 @@ export default function DominoBoard({
   boneyardCount,
   isMyTurn,
   turnStartedAtMs,
+  turnDurationSeconds = TURN_DURATION_SECONDS,
+  currentTurnName,
   status,
   matchResult,
   resultMessage,
@@ -366,12 +372,15 @@ export default function DominoBoard({
   onPlayTile,
   onDrawTile,
   onPassTurn,
+  onTurnTimeout,
+  onForfeit,
   onNextRound,
   onReplay,
   onBackToLobby,
 }: DominoBoardProps) {
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [confirmExit, setConfirmExit] = useState(false);
+  const [forfeiting, setForfeiting] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const boardContainerRef = useRef<HTMLDivElement | null>(null);
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
@@ -423,9 +432,26 @@ export default function DominoBoard({
   const boardCenterX = (layout.minX + layout.maxX) / 2;
   const boardCenterY = (layout.minY + layout.maxY) / 2;
 
-  const elapsedSec = Math.max(0, Math.floor((nowMs - turnStartedAtMs) / 1000));
-  const secondsLeft = Math.max(0, TURN_DURATION_SECONDS - elapsedSec);
-  const isDanger = status === 'playing' && secondsLeft <= 8;
+  const safeDuration =
+    Number.isFinite(turnDurationSeconds) && turnDurationSeconds > 0
+      ? turnDurationSeconds
+      : TURN_DURATION_SECONDS;
+  const safeTurnStart =
+    Number.isFinite(turnStartedAtMs) && turnStartedAtMs > 0
+      ? turnStartedAtMs
+      : nowMs;
+  const remainingSeconds = Math.max(
+    0,
+    Math.ceil((safeTurnStart + safeDuration * 1000 - nowMs) / 1000)
+  );
+  const isDanger = status === 'playing' && remainingSeconds <= 8;
+
+  useEffect(() => {
+    if (status !== 'playing' || !onTurnTimeout) return;
+    if (remainingSeconds <= 0) {
+      onTurnTimeout();
+    }
+  }, [status, remainingSeconds, onTurnTimeout]);
 
   const canPlayAny = isMyTurn && status === 'playing' && hasAnyLegalMove(hand, leftEnd, rightEnd);
   const canDraw =
@@ -473,7 +499,8 @@ export default function DominoBoard({
     void onPlayTile(idx, side);
   };
 
-  const isMatchEnded = status === 'finished' || status === 'draw';
+  const isMatchEnded =
+    status === 'finished' || status === 'forfeited' || status === 'draw';
 
   return (
     <div className="flex flex-col flex-1 min-h-0 h-full bg-[#0b0b0d] text-white">
@@ -531,7 +558,7 @@ export default function DominoBoard({
                 }`}
               >
                 <Timer className="h-3.5 w-3.5 shrink-0" />
-                <span>{secondsLeft}s</span>
+                <span>{remainingSeconds}s</span>
               </div>
             )}
           </div>
@@ -550,10 +577,12 @@ export default function DominoBoard({
               {status !== 'playing'
                 ? status === 'round_over'
                   ? 'Manch fini'
+                  : status === 'forfeited'
+                  ? 'Match fini pa fòfe'
                   : 'Match fini'
                 : isMyTurn
-                ? `Se tou pa w, ${myName}!`
-                : `Ap tann ${opponentName}...`}
+                ? `Se tou pa w (${myName})`
+                : `Se tou ${currentTurnName || opponentName}...`}
             </span>
           </div>
 
@@ -844,7 +873,9 @@ export default function DominoBoard({
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
           role="dialog"
           aria-modal="true"
-          onClick={() => setConfirmExit(false)}
+          onClick={() => {
+            if (!forfeiting) setConfirmExit(false);
+          }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -854,27 +885,38 @@ export default function DominoBoard({
               Kite pati Domino a?
             </h3>
             <p className="text-sm text-[#a1a1aa]">
-              {isOnline
-                ? 'Si ou retounen nan lobby a, ou ka toujou wè oswa reprann chanm nan si l poko fini.'
+              {isOnline && status === 'playing'
+                ? 'Si ou kite pati a kounye a, ou ap pèdi pa fòfe otomatikman.'
                 : 'Pati lokal kont Bot la ap fèmen.'}
             </p>
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
+                disabled={forfeiting}
                 onClick={() => setConfirmExit(false)}
-                className="h-10 rounded-xl bg-white/10 hover:bg-white/15 text-sm font-semibold text-white transition"
+                className="h-10 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-50 text-sm font-semibold text-white transition"
               >
                 Rete
               </button>
               <button
                 type="button"
+                disabled={forfeiting}
                 onClick={() => {
+                  if (isOnline && status === 'playing' && onForfeit) {
+                    setForfeiting(true);
+                    void Promise.resolve(onForfeit()).finally(() => {
+                      setForfeiting(false);
+                      setConfirmExit(false);
+                    });
+                    return;
+                  }
                   setConfirmExit(false);
                   onBackToLobby();
                 }}
-                className="h-10 rounded-xl bg-[#e50914] hover:bg-[#cc0812] text-sm font-bold text-white transition"
+                className="h-10 flex items-center justify-center gap-1.5 rounded-xl bg-[#e50914] hover:bg-[#cc0812] disabled:opacity-60 text-sm font-bold text-white transition"
               >
-                Kite
+                {forfeiting && <Loader2 className="h-4 w-4 animate-spin" />}
+                <span>Kite</span>
               </button>
             </div>
           </div>

@@ -16,6 +16,7 @@ function normalizeDominoStatus(raw: unknown): DominoRoomStatus {
     s === 'waiting' ||
     s === 'playing' ||
     s === 'finished' ||
+    s === 'forfeited' ||
     s === 'draw' ||
     s === 'cancelled' ||
     s === 'expired'
@@ -57,6 +58,25 @@ export function normalizeDominoRoomRow(row: Record<string, unknown>): DominoRoom
   const isFree =
     row.is_free === true || stake === 0;
 
+  const rawTurnId =
+    row.current_turn_id ?? row.current_turn ?? null;
+  const currentTurnId =
+    rawTurnId && String(rawTurnId).trim().length > 0
+      ? String(rawTurnId).trim()
+      : null;
+
+  const rawDuration = Number(row.turn_duration_seconds ?? row.turn_seconds ?? 30);
+  const turnDurationSeconds =
+    Number.isFinite(rawDuration) && rawDuration > 0
+      ? Math.floor(rawDuration)
+      : 30;
+
+  const turnStartedAt = row.turn_started_at
+    ? String(row.turn_started_at)
+    : row.updated_at
+    ? String(row.updated_at)
+    : null;
+
   return {
     id: String(row.id ?? ''),
     code: String(row.code ?? '').toUpperCase(),
@@ -78,7 +98,8 @@ export function normalizeDominoRoomRow(row: Record<string, unknown>): DominoRoom
     board,
     left_end: leftEnd,
     right_end: rightEnd,
-    current_turn: row.current_turn ? String(row.current_turn) : null,
+    current_turn: currentTurnId,
+    current_turn_id: currentTurnId,
     boneyard_count: Math.max(0, Number(row.boneyard_count ?? 0) || 0),
     host_score: Math.max(0, Number(row.host_score ?? 0) || 0),
     guest_score: Math.max(0, Number(row.guest_score ?? 0) || 0),
@@ -86,11 +107,14 @@ export function normalizeDominoRoomRow(row: Record<string, unknown>): DominoRoom
     rounds_to_win: Math.max(1, Number(row.rounds_to_win ?? 2) || 2),
     winner_id: row.winner_id ? String(row.winner_id) : null,
     winner_username: row.winner_username ? String(row.winner_username) : null,
-    turn_started_at: row.turn_started_at
-      ? String(row.turn_started_at)
-      : row.updated_at
-      ? String(row.updated_at)
+    turn_started_at: turnStartedAt,
+    turn_duration_seconds: turnDurationSeconds,
+    ended_reason: row.ended_reason
+      ? String(row.ended_reason)
+      : row.end_reason
+      ? String(row.end_reason)
       : null,
+    forfeited_by: row.forfeited_by ? String(row.forfeited_by) : null,
     created_at: row.created_at ? String(row.created_at) : null,
     updated_at: row.updated_at ? String(row.updated_at) : null,
     finished_at: row.finished_at ? String(row.finished_at) : null,
@@ -187,11 +211,32 @@ export async function joinDominoRoom(
 
   const rawRoom = extractRoomPayload(data);
   if (rawRoom) {
-    return { room: normalizeDominoRoomRow(rawRoom) };
+    const normalized = normalizeDominoRoomRow(rawRoom);
+    // Ensure fresh turn_started_at when match starts so timer never starts at 0s
+    const parsedTurn = normalized.turn_started_at ? Date.parse(normalized.turn_started_at) : NaN;
+    const isStale =
+      normalized.status === 'playing' &&
+      (!Number.isFinite(parsedTurn) ||
+        Date.now() - parsedTurn >= normalized.turn_duration_seconds * 1000);
+    if (isStale) {
+      const freshIso = new Date().toISOString();
+      return { room: { ...normalized, turn_started_at: freshIso } };
+    }
+    return { room: normalized };
   }
 
   const fetched = await fetchDominoRoomById(roomId);
-  if (fetched) return { room: fetched };
+  if (fetched) {
+    const parsedTurn = fetched.turn_started_at ? Date.parse(fetched.turn_started_at) : NaN;
+    const isStale =
+      fetched.status === 'playing' &&
+      (!Number.isFinite(parsedTurn) ||
+        Date.now() - parsedTurn >= fetched.turn_duration_seconds * 1000);
+    if (isStale) {
+      return { room: { ...fetched, turn_started_at: new Date().toISOString() } };
+    }
+    return { room: fetched };
+  }
 
   return { room: null, error: 'Ou antre men nou pa rive chaje tablo Domino a.' };
 }
@@ -303,6 +348,52 @@ export async function cancelDominoRoom(
   }
 
   return { ok: true };
+}
+
+export async function forfeitDominoRoom(
+  roomId: string
+): Promise<{ ok: boolean; room?: DominoRoom | null; error?: string }> {
+  if (!supabase) return { ok: false, error: SUPABASE_MISSING_CONFIG_MSG };
+
+  const { data, error } = await supabase.rpc('forfeit_domino_room', {
+    p_room_id: roomId,
+  });
+
+  if (error) {
+    return {
+      ok: false,
+      error: error.message || 'Pa rive anrejistre fòfe pati Domino a.',
+    };
+  }
+
+  const rawRoom = extractRoomPayload(data);
+  return {
+    ok: true,
+    room: rawRoom ? normalizeDominoRoomRow(rawRoom) : undefined,
+  };
+}
+
+export async function claimDominoTimeout(
+  roomId: string
+): Promise<{ ok: boolean; room?: DominoRoom | null; error?: string }> {
+  if (!supabase) return { ok: false, error: SUPABASE_MISSING_CONFIG_MSG };
+
+  const { data, error } = await supabase.rpc('claim_domino_timeout', {
+    p_room_id: roomId,
+  });
+
+  if (error) {
+    return {
+      ok: false,
+      error: error.message || 'Pa rive reklame viktwa pa timeout la.',
+    };
+  }
+
+  const rawRoom = extractRoomPayload(data);
+  return {
+    ok: true,
+    room: rawRoom ? normalizeDominoRoomRow(rawRoom) : undefined,
+  };
 }
 
 export async function fetchDominoRoomById(roomId: string): Promise<DominoRoom | null> {
