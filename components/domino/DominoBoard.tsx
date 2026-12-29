@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   AlertCircle,
@@ -61,6 +61,282 @@ interface DominoBoardProps {
 
 const TURN_DURATION_SECONDS = 30;
 
+const TILE_LONG = 60;
+const TILE_SHORT = 30;
+const TILE_GAP = 2;
+const MAX_HALF_WIDTH = 160;
+
+export interface SerpentinePlacedTile {
+  tile: DominoTile;
+  x: number;
+  y: number;
+  orientation: 'horizontal' | 'vertical';
+  flip: boolean;
+}
+
+export interface SerpentineLayoutResult {
+  items: SerpentinePlacedTile[];
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  contentWidth: number;
+  contentHeight: number;
+}
+
+// 100% deterministic snake/serpentine layout without mutating `board`.
+// Doubles always sit perpendicular to current chain direction without changing `dir`.
+export function computeSerpentineLayout(
+  board: ReadonlyArray<DominoTile>
+): SerpentineLayoutResult {
+  if (!board || board.length === 0) {
+    return {
+      items: [],
+      minX: 0,
+      maxX: 0,
+      minY: 0,
+      maxY: 0,
+      contentWidth: 0,
+      contentHeight: 0,
+    };
+  }
+
+  const items: SerpentinePlacedTile[] = [];
+  let dir: 1 | -1 = 1; // +1 = right, -1 = left
+  let rowY = 0;
+  let rowMaxBottom = 0;
+  let justTurned = false;
+
+  let prevX = 0;
+  let prevY = 0;
+  let prevHW = 0;
+  let prevHH = 0;
+  let prevOri: 'horizontal' | 'vertical' = 'horizontal';
+  let prevExitValue = 0;
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  const pushPlaced = (
+    tile: DominoTile,
+    x: number,
+    y: number,
+    orientation: 'horizontal' | 'vertical',
+    flip: boolean,
+    nextExitValue: number
+  ) => {
+    const hw = orientation === 'horizontal' ? TILE_LONG / 2 : TILE_SHORT / 2;
+    const hh = orientation === 'horizontal' ? TILE_SHORT / 2 : TILE_LONG / 2;
+
+    items.push({ tile, x, y, orientation, flip });
+
+    minX = Math.min(minX, x - hw);
+    maxX = Math.max(maxX, x + hw);
+    minY = Math.min(minY, y - hh);
+    maxY = Math.max(maxY, y + hh);
+
+    prevX = x;
+    prevY = y;
+    prevHW = hw;
+    prevHH = hh;
+    prevOri = orientation;
+    prevExitValue = nextExitValue;
+  };
+
+  for (let i = 0; i < board.length; i++) {
+    const tile = board[i];
+    const [rawA, rawB] = tile;
+    const isDouble = rawA === rawB;
+
+    if (i === 0) {
+      const ori: 'horizontal' | 'vertical' = isDouble ? 'vertical' : 'horizontal';
+      const hh = ori === 'horizontal' ? TILE_SHORT / 2 : TILE_LONG / 2;
+      pushPlaced(tile, 0, 0, ori, false, rawB);
+      rowY = 0;
+      rowMaxBottom = hh;
+      continue;
+    }
+
+    // Ensure logical entry pip matches previous open pip (`a` always touches previous value)
+    const needsSwap = rawA !== prevExitValue && rawB === prevExitValue;
+    const connB = needsSwap ? rawA : rawB;
+
+    if (justTurned) {
+      // First tile of the new horizontal row moving in the reversed `dir`
+      const ori: 'horizontal' | 'vertical' = isDouble ? 'vertical' : 'horizontal';
+      const hw = ori === 'horizontal' ? TILE_LONG / 2 : TILE_SHORT / 2;
+      const hh = ori === 'horizontal' ? TILE_SHORT / 2 : TILE_LONG / 2;
+
+      const connBottom = prevY + prevHH;
+      const x = isDouble
+        ? prevX
+        : prevX + dir * (TILE_LONG / 2 - TILE_SHORT / 2);
+      // Guarantee vertical clearance from the connector AND prior row's worst-case double
+      const y = connBottom + TILE_GAP + hh;
+      const flip = ori === 'horizontal' ? (dir === -1 ? !needsSwap : needsSwap) : needsSwap;
+
+      pushPlaced(tile, x, y, ori, flip, connB);
+      rowY = y;
+      rowMaxBottom = Math.max(connBottom, y + hh);
+      justTurned = false;
+      continue;
+    }
+
+    // Normal horizontal continuation on current row
+    const candOri: 'horizontal' | 'vertical' = isDouble ? 'vertical' : 'horizontal';
+    const candHW = candOri === 'horizontal' ? TILE_LONG / 2 : TILE_SHORT / 2;
+    const candHH = candOri === 'horizontal' ? TILE_SHORT / 2 : TILE_LONG / 2;
+    const candX = prevX + dir * (prevHW + TILE_GAP + candHW);
+
+    const exceeds =
+      dir === 1
+        ? candX + candHW > MAX_HALF_WIDTH
+        : candX - candHW < -MAX_HALF_WIDTH;
+
+    if (!exceeds) {
+      const flip =
+        candOri === 'horizontal' ? (dir === -1 ? !needsSwap : needsSwap) : needsSwap;
+      pushPlaced(tile, candX, rowY, candOri, flip, connB);
+      rowMaxBottom = Math.max(rowMaxBottom, rowY + candHH);
+    } else {
+      // Snake wrap: drop 1 connector tile downward, then reverse direction
+      const attachX =
+        prevOri === 'horizontal'
+          ? prevX + dir * (TILE_LONG / 2 - TILE_SHORT / 2)
+          : prevX;
+      const prevBottom = prevY + prevHH;
+
+      if (isDouble) {
+        // Double placed perpendicular to the vertical turn (horizontal 60x30)
+        const connOri: 'horizontal' = 'horizontal';
+        const connHH = TILE_SHORT / 2;
+        const connX =
+          prevOri === 'horizontal'
+            ? prevX
+            : attachX - dir * (TILE_LONG / 2 - TILE_SHORT / 2);
+        // Ensure clearance below the row's lowest double so the horizontal double never collides
+        const safeTop = Math.max(prevBottom, rowMaxBottom) + TILE_GAP;
+        const connY = safeTop + connHH;
+        pushPlaced(tile, connX, connY, connOri, needsSwap, connB);
+        rowMaxBottom = connY + connHH;
+      } else {
+        // Standard vertical connector tile descending flush beneath the end tile
+        const connOri: 'vertical' = 'vertical';
+        const connHH = TILE_LONG / 2;
+        const connY = prevBottom + TILE_GAP + connHH;
+        pushPlaced(tile, attachX, connY, connOri, needsSwap, connB);
+        rowMaxBottom = Math.max(rowMaxBottom, connY + connHH);
+      }
+
+      dir = dir === 1 ? -1 : 1;
+      justTurned = true;
+    }
+  }
+
+  return {
+    items,
+    minX,
+    maxX,
+    minY,
+    maxY,
+    contentWidth: Math.max(TILE_SHORT, maxX - minX),
+    contentHeight: Math.max(TILE_SHORT, maxY - minY),
+  };
+}
+
+const BOARD_PIP_MAP: Record<number, number[]> = {
+  0: [],
+  1: [4],
+  2: [0, 8],
+  3: [0, 4, 8],
+  4: [0, 2, 6, 8],
+  5: [0, 2, 4, 6, 8],
+  6: [0, 2, 3, 5, 6, 8],
+};
+
+function BoardPipFace({ value }: { value: number }) {
+  const active = BOARD_PIP_MAP[value] ?? [];
+  const pipColor =
+    value === 6
+      ? 'bg-[#e50914]'
+      : value === 5
+      ? 'bg-[#065f46]'
+      : 'bg-[#121216]';
+
+  return (
+    <div className="grid grid-cols-3 grid-rows-3 w-full h-full place-items-center p-[3px]">
+      {Array.from({ length: 9 }).map((_, idx) => (
+        <span
+          key={idx}
+          className={
+            active.includes(idx)
+              ? `w-[5px] h-[5px] rounded-full ${pipColor}`
+              : 'w-[5px] h-[5px] opacity-0'
+          }
+        />
+      ))}
+    </div>
+  );
+}
+
+function SerpentineTileView({
+  placed,
+  edgeRole,
+}: {
+  placed: SerpentinePlacedTile;
+  edgeRole: 'start' | 'end' | 'both' | null;
+}) {
+  const [rawA, rawB] = placed.tile;
+  const firstVal = placed.flip ? rawB : rawA;
+  const secondVal = placed.flip ? rawA : rawB;
+  const isVertical = placed.orientation === 'vertical';
+  const width = isVertical ? TILE_SHORT : TILE_LONG;
+  const height = isVertical ? TILE_LONG : TILE_SHORT;
+
+  const ringClass =
+    edgeRole === 'start'
+      ? 'ring-2 ring-emerald-400/80 border-emerald-400'
+      : edgeRole === 'end'
+      ? 'ring-2 ring-amber-400/80 border-amber-400'
+      : edgeRole === 'both'
+      ? 'ring-2 ring-emerald-400/80 border-emerald-400'
+      : 'border-black/30';
+
+  return (
+    <div
+      aria-label={`Domino ${rawA} - ${rawB}`}
+      style={{
+        position: 'absolute',
+        left: `${placed.x}px`,
+        top: `${placed.y}px`,
+        width: `${width}px`,
+        height: `${height}px`,
+        transform: 'translate(-50%, -50%)',
+      }}
+      className={`flex ${
+        isVertical ? 'flex-col' : 'flex-row'
+      } items-center justify-between rounded-[6px] bg-gradient-to-br from-[#faf8f2] via-[#f0ece2] to-[#e4ded0] border ${ringClass} shadow-md shadow-black/45 select-none`}
+    >
+      <div className="flex-1 w-full h-full flex items-center justify-center">
+        <BoardPipFace value={firstVal} />
+      </div>
+      <div
+        aria-hidden="true"
+        className={
+          isVertical
+            ? 'h-[1px] w-[78%] bg-[#2a2a32]/35 shrink-0'
+            : 'w-[1px] h-[78%] bg-[#2a2a32]/35 shrink-0'
+        }
+      />
+      <div className="flex-1 w-full h-full flex items-center justify-center">
+        <BoardPipFace value={secondVal} />
+      </div>
+    </div>
+  );
+}
+
 export default function DominoBoard({
   mode,
   isOnline,
@@ -97,11 +373,55 @@ export default function DominoBoard({
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [confirmExit, setConfirmExit] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const boardContainerRef = useRef<HTMLDivElement | null>(null);
+  const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 500);
     return () => window.clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    const el = boardContainerRef.current;
+    if (!el) return;
+
+    const updateSize = (width: number, height: number) => {
+      setContainerSize((prev) =>
+        prev.width === width && prev.height === height ? prev : { width, height }
+      );
+    };
+
+    const rect = el.getBoundingClientRect();
+    updateSize(Math.floor(rect.width), Math.floor(rect.height));
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      updateSize(
+        Math.floor(entry.contentRect.width),
+        Math.floor(entry.contentRect.height)
+      );
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const layout = useMemo(() => computeSerpentineLayout(board), [board]);
+  const rawScale =
+    board.length > 0 && containerSize.width > 0 && containerSize.height > 0
+      ? Math.min(
+          1,
+          (containerSize.width - 24) / Math.max(layout.contentWidth, 1),
+          (containerSize.height - 24) / Math.max(layout.contentHeight, 1)
+        )
+      : 1;
+  const boardScale = Math.max(0.42, Number.isFinite(rawScale) ? rawScale : 1);
+  const boardCenterX = (layout.minX + layout.maxX) / 2;
+  const boardCenterY = (layout.minY + layout.maxY) / 2;
 
   const elapsedSec = Math.max(0, Math.floor((nowMs - turnStartedAtMs) / 1000));
   const secondsLeft = Math.max(0, TURN_DURATION_SECONDS - elapsedSec);
@@ -263,30 +583,40 @@ export default function DominoBoard({
           </div>
         </div>
 
-        {/* Played Domino Chain */}
-        <div className="w-full max-w-5xl flex-1 min-h-[160px] rounded-2xl border border-emerald-400/20 bg-black/25 shadow-inner flex items-center justify-center px-3 sm:px-5 py-4 overflow-x-auto">
+        {/* Played Domino Chain — Deterministic Serpentine Auto-Fit */}
+        <div
+          ref={boardContainerRef}
+          className="relative w-full max-w-5xl flex-1 min-h-[160px] rounded-2xl border border-emerald-400/20 bg-black/25 shadow-inner flex items-center justify-center overflow-hidden"
+        >
           {board.length === 0 ? (
-            <p className="text-sm text-emerald-100/70 text-center">
+            <p className="px-4 text-sm text-emerald-100/70 text-center">
               Tablo a vid. {isMyTurn ? 'Klike sou yon zo pou kòmanse manch la!' : `Ap tann ${opponentName} mete premye zo a...`}
             </p>
           ) : (
-            <div className="flex items-center gap-1.5 sm:gap-2 min-w-max mx-auto py-2">
-              <div className="shrink-0 flex flex-col items-center justify-center px-2 py-1 rounded-lg bg-[#0b0b0d]/80 border border-emerald-400/35 text-[10px] font-mono text-emerald-300">
-                <span>Gòch</span>
-                <strong className="text-sm text-white">{leftEnd}</strong>
-              </div>
-              {board.map((tile, idx) => (
-                <DominoTileView
-                  key={`${tile[0]}-${tile[1]}-${idx}`}
-                  tile={tile}
-                  orientation={tile[0] === tile[1] ? 'vertical' : 'horizontal'}
-                  size="sm"
-                />
-              ))}
-              <div className="shrink-0 flex flex-col items-center justify-center px-2 py-1 rounded-lg bg-[#0b0b0d]/80 border border-emerald-400/35 text-[10px] font-mono text-emerald-300">
-                <span>Dwat</span>
-                <strong className="text-sm text-white">{rightEnd}</strong>
-              </div>
+            <div
+              className="pointer-events-none relative w-0 h-0"
+              style={{
+                transform: `scale(${boardScale}) translate(${-boardCenterX}px, ${-boardCenterY}px)`,
+                transformOrigin: '0 0',
+              }}
+            >
+              {layout.items.map((placed, idx) => {
+                const edgeRole =
+                  layout.items.length === 1
+                    ? 'both'
+                    : idx === 0
+                    ? 'start'
+                    : idx === layout.items.length - 1
+                    ? 'end'
+                    : null;
+                return (
+                  <SerpentineTileView
+                    key={`${placed.tile[0]}-${placed.tile[1]}-${idx}`}
+                    placed={placed}
+                    edgeRole={edgeRole}
+                  />
+                );
+              })}
             </div>
           )}
         </div>
