@@ -34,7 +34,7 @@ export default function ResultModal({
   onMainMenu,
 }: ResultModalProps) {
   const isDraw = outcome.winner === 'draw';
-  const isBetting = mode === 'bet_bot' || mode === 'bet_online';
+  const isBetting = mode === 'bet_online';
 
   let headline = '';
   let subtitle = '';

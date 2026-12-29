@@ -9,7 +9,6 @@ import {
   Globe,
   Play,
   Radio,
-  ShieldAlert,
   Users,
 } from 'lucide-react';
 import {
@@ -25,7 +24,6 @@ interface MainMenuProps {
   history: MatchHistoryItem[];
   onStartLocalFree: () => void;
   onStartBotFree: (difficulty: BotDifficulty) => void;
-  onOpenBetBot: () => void;
   onOpenBetOnline: () => void;
   onOpenPublicChallenge: () => void;
   onOpenWallet: (tab: 'deposit' | 'withdraw') => void;
@@ -96,7 +94,6 @@ export default function MainMenu({
   history,
   onStartLocalFree,
   onStartBotFree,
-  onOpenBetBot,
   onOpenBetOnline,
   onOpenPublicChallenge,
   onOpenWallet,
@@ -274,28 +271,6 @@ export default function MainMenu({
           </div>
 
           <div className="flex flex-col gap-4 flex-1">
-            {/* Bet vs Unbeatable Bot */}
-            <button
-              type="button"
-              onClick={onOpenBetBot}
-              className="group w-full flex items-center justify-between gap-4 rounded-xl bg-[#0b0b0d] hover:bg-[#191920] border border-white/[0.08] hover:border-[#e50914]/50 p-4 text-left transition active:scale-[0.99]"
-            >
-              <div className="flex items-start gap-3.5 min-w-0">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-[#e50914]/15 text-[#e50914]">
-                  <ShieldAlert className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-base font-bold text-white">Bot Enbatab</h3>
-                  <p className="mt-0.5 text-sm text-[#a1a1aa] leading-snug">
-                    Defye entèlijans ki pi fò a. Si ou genyen, ou pran miz la × 2.
-                  </p>
-                </div>
-              </div>
-              <span className="text-xs font-semibold text-[#e50914] group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
-                Mize
-              </span>
-            </button>
-
             {/* Private Online 2-Player Room (Friends by code — is_public: false) */}
             <button
               type="button"

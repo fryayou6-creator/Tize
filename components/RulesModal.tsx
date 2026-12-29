@@ -87,11 +87,6 @@ export default function RulesModal({ onClose }: RulesModalProps) {
                 plis pase balans ou.
               </li>
               <li>
-                <strong className="text-white">Bot Enbatab:</strong> Si ou bat bot la, ou genyen{' '}
-                <strong className="text-emerald-400">miz ou × 2</strong>. Si ou pèdi, ou pèdi miz
-                la.
-              </li>
-              <li>
                 <strong className="text-white">Pari Enliy:</strong> Pòt total la se miz 2 jwè yo
                 ansanm. <strong className="text-white">Tizè pran 10%</strong> epi ganyan an pran{' '}
                 <strong className="text-emerald-400">90%</strong> (egzanp: 2 × 250 HTG = 500 HTG →

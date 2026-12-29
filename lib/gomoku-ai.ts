@@ -1402,9 +1402,9 @@ export function computeBotMove(
       ? 1.4
       : 1.35;
 
-  const isUnbeatable = difficulty === 'unbeatable';
+  const isUnbeatable = false;
   // Top 12-16 candidates per level for crisp 50x50 sparse search
-  const rootWidth = isUnbeatable ? 16 : difficulty === 'extreme' ? 14 : 12;
+  const rootWidth = difficulty === 'extreme' ? 14 : 12;
 
   const { moves: rootMoves } = generateOrderedMoves(
     state,

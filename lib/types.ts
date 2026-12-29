@@ -4,10 +4,9 @@ export type CellValue = 0 | Player;
 export type GameMode =
   | 'free_local'
   | 'free_bot'
-  | 'bet_bot'
   | 'bet_online';
 
-export type BotDifficulty = 'easy' | 'hard' | 'extreme' | 'unbeatable';
+export type BotDifficulty = 'easy' | 'hard' | 'extreme';
 
 export type ScreenView = 'menu' | 'playing';
 
@@ -174,8 +173,6 @@ export function getDifficultyLabel(difficulty: BotDifficulty): string {
       return 'Difisil';
     case 'extreme':
       return 'Ekstrèm';
-    case 'unbeatable':
-      return 'Bot Enbatab';
   }
 }
 
@@ -185,8 +182,6 @@ export function getModeLabel(mode: GameMode, difficulty?: BotDifficulty): string
       return '2 Jwè Lokal (Gratis)';
     case 'free_bot':
       return `Kont Bot · ${difficulty ? getDifficultyLabel(difficulty) : 'Fasil'}`;
-    case 'bet_bot':
-      return 'Pari · Bot Enbatab';
     case 'bet_online':
       return 'Pari Enliy';
   }
