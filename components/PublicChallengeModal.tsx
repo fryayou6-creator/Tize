@@ -45,6 +45,8 @@ interface PublicChallengeModalProps {
   onAcceptChallenge: (challenge: SupabaseRoom) => Promise<void>;
   onHideFromList: (roomId: string) => void;
   onRefreshChallenges?: () => Promise<void>;
+  serverTimeOffsetMs?: number;
+  hasServerTime?: boolean;
 }
 
 const CHALLENGE_DURATION_MS = 5 * 60 * 1000;
@@ -102,6 +104,8 @@ export default function PublicChallengeModal({
   onAcceptChallenge,
   onHideFromList,
   onRefreshChallenges,
+  serverTimeOffsetMs = 0,
+  hasServerTime = false,
 }: PublicChallengeModalProps) {
   const [view, setView] = useState<'lobby' | 'waiting'>(
     initialView === 'waiting' && myActiveChallenge?.status === 'waiting'
@@ -165,49 +169,56 @@ export default function PublicChallengeModal({
     };
   }, []);
 
-  // Auto-expire creator's active waiting challenge when countdown hits 0
+  // Authoritative server clock estimate (never hide or expire rooms early using skewed local time)
+  const safeOffsetMs = Number.isFinite(serverTimeOffsetMs) ? serverTimeOffsetMs : 0;
+  const serverNowMs = nowMs + safeOffsetMs;
+
+  // Auto-expire creator's active waiting challenge ONLY when server clock confirms time is up
   const activeChallengeId = myActiveChallenge?.id ?? null;
   const activeChallengeStatus = myActiveChallenge?.status ?? null;
   const activeChallengeExpiresAt = myActiveChallenge?.expires_at ?? null;
   const activeChallengeCreatedAt = myActiveChallenge?.created_at ?? null;
 
   useEffect(() => {
-    if (!activeChallengeId || activeChallengeStatus !== 'waiting') return;
+    if (!hasServerTime || !activeChallengeId || activeChallengeStatus !== 'waiting') return;
     const deadlineMs = getChallengeDeadlineMs(
       activeChallengeExpiresAt,
       activeChallengeCreatedAt,
       modalMountedAtMs
     );
-    const rem = Math.max(0, Math.ceil((deadlineMs - nowMs) / 1000));
+    const rem = Math.max(0, Math.ceil((deadlineMs - serverNowMs) / 1000));
     if (rem === 0 && expiredTriggeredForRef.current !== activeChallengeId) {
       expiredTriggeredForRef.current = activeChallengeId;
       void onExpirePublicChallenge();
     }
   }, [
+    hasServerTime,
     activeChallengeId,
     activeChallengeStatus,
     activeChallengeExpiresAt,
     activeChallengeCreatedAt,
     modalMountedAtMs,
-    nowMs,
+    serverNowMs,
     onExpirePublicChallenge,
   ]);
 
-  // Only show still-valid, non-expired challenges in "Lis Defi ki Disponib"
+  // Only hide a challenge by expires_at when authoritative server clock confirms it expired
   const liveAvailableChallenges = availableChallenges.filter(
     (c) =>
       c.is_public === true &&
       c.status === 'waiting' &&
       !c.guest_id &&
       (!profile || c.host_id !== profile.id) &&
-      getChallengeDeadlineMs(c.expires_at, c.created_at, modalMountedAtMs) > nowMs
+      (!hasServerTime ||
+        getChallengeDeadlineMs(c.expires_at, c.created_at, modalMountedAtMs) >
+          serverNowMs)
   );
 
   const myActiveSecondsLeft = myActiveChallenge
     ? getSecondsRemaining(
         myActiveChallenge.expires_at,
         myActiveChallenge.created_at,
-        nowMs,
+        serverNowMs,
         modalMountedAtMs
       )
     : 0;
@@ -218,11 +229,12 @@ export default function PublicChallengeModal({
         myActiveChallenge.status === 'pending_host' ||
         myActiveChallenge.status === 'playing') &&
       (myActiveChallenge.is_public !== true ||
+        !hasServerTime ||
         getChallengeDeadlineMs(
           myActiveChallenge.expires_at,
           myActiveChallenge.created_at,
           modalMountedAtMs
-        ) > nowMs)
+        ) > serverNowMs)
   );
 
   const handleLaunch = async (e: React.FormEvent) => {
@@ -610,7 +622,7 @@ export default function PublicChallengeModal({
                       const remSec = getSecondsRemaining(
                         challenge.expires_at,
                         challenge.created_at,
-                        nowMs,
+                        serverNowMs,
                         modalMountedAtMs
                       );
                       const isAccepting = acceptingChallengeId === challenge.id;

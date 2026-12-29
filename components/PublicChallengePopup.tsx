@@ -11,6 +11,8 @@ interface PublicChallengePopupProps {
   hostProfile?: PlayerBadgeInfo | null;
   accepting: boolean;
   error?: string;
+  serverTimeOffsetMs?: number;
+  hasServerTime?: boolean;
   onAccept: (challenge: SupabaseRoom) => void;
   onDecline: (roomId: string) => void;
   onExpired: (roomId: string) => void;
@@ -46,28 +48,33 @@ export default function PublicChallengePopup({
   hostProfile,
   accepting,
   error,
+  serverTimeOffsetMs = 0,
+  hasServerTime = false,
   onAccept,
   onDecline,
   onExpired,
 }: PublicChallengePopupProps) {
   const [mountedAtMs] = useState<number>(() => Date.now());
+  const safeOffsetMs = Number.isFinite(serverTimeOffsetMs) ? serverTimeOffsetMs : 0;
   const [secondsLeft, setSecondsLeft] = useState<number>(() => {
-    const now = Date.now();
-    const deadlineMs = getDeadlineMs(challenge.expires_at, challenge.created_at, now);
-    return Math.max(0, Math.ceil((deadlineMs - now) / 1000));
+    const serverNow = Date.now() + safeOffsetMs;
+    const deadlineMs = getDeadlineMs(challenge.expires_at, challenge.created_at, serverNow);
+    return Math.max(0, Math.ceil((deadlineMs - serverNow) / 1000));
   });
 
   useEffect(() => {
     const deadlineMs = getDeadlineMs(
       challenge.expires_at,
       challenge.created_at,
-      mountedAtMs
+      mountedAtMs + safeOffsetMs
     );
 
     const tick = () => {
-      const rem = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
+      const serverNow = Date.now() + safeOffsetMs;
+      const rem = Math.max(0, Math.ceil((deadlineMs - serverNow) / 1000));
       setSecondsLeft(rem);
-      if (rem === 0) {
+      // Only hide/expire when authoritative server time says the 5-minute window ended
+      if (hasServerTime && rem === 0) {
         onExpired(challenge.id);
       }
     };
@@ -78,7 +85,15 @@ export default function PublicChallengePopup({
       window.cancelAnimationFrame(rafId);
       window.clearInterval(id);
     };
-  }, [challenge.expires_at, challenge.created_at, challenge.id, mountedAtMs, onExpired]);
+  }, [
+    challenge.expires_at,
+    challenge.created_at,
+    challenge.id,
+    mountedAtMs,
+    safeOffsetMs,
+    hasServerTime,
+    onExpired,
+  ]);
 
   const creatorName = hostProfile?.username || challenge.host_username || 'Jwè Tizè';
 

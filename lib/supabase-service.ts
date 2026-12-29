@@ -962,14 +962,13 @@ export async function fetchMyActivePublicChallenge(
 ): Promise<SupabaseRoom | null> {
   if (!supabase || !userId) return null;
 
-  const nowIso = new Date().toISOString();
+  // Do NOT filter by client clock expires_at in SQL; rely on DB status + server time check
   const { data, error } = await supabase
     .from('rooms')
     .select('*')
     .eq('host_id', userId)
     .eq('is_public', true)
     .in('status', ['waiting', 'pending_host'])
-    .gt('expires_at', nowIso)
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -988,10 +987,20 @@ export async function fetchMyActivePublicChallenge(
   if (
     normalized.is_public !== true ||
     normalized.host_id !== userId ||
-    (normalized.status !== 'waiting' && normalized.status !== 'pending_host') ||
-    (normalized.expires_at && new Date(normalized.expires_at).getTime() <= Date.now())
+    (normalized.status !== 'waiting' && normalized.status !== 'pending_host')
   ) {
     return null;
+  }
+
+  // Only hide by expires_at when authoritative server time confirms it is expired
+  if (normalized.expires_at) {
+    const serverOffsetMs = await fetchSupabaseServerTimeOffsetMs();
+    if (
+      serverOffsetMs !== null &&
+      new Date(normalized.expires_at).getTime() <= Date.now() + serverOffsetMs
+    ) {
+      return null;
+    }
   }
   return normalized;
 }
@@ -1016,7 +1025,7 @@ export async function fetchMyActiveRoom(
 
   if (!Array.isArray(data) || data.length === 0) return null;
 
-  const nowMs = Date.now();
+  const serverOffsetMs = await fetchSupabaseServerTimeOffsetMs();
   for (const raw of data) {
     const normalized = normalizeRoomRow(raw as Record<string, unknown>);
     if (normalized.host_id !== userId) continue;
@@ -1030,7 +1039,8 @@ export async function fetchMyActiveRoom(
     const isExpiredPublic =
       normalized.is_public === true &&
       Boolean(normalized.expires_at) &&
-      new Date(normalized.expires_at!).getTime() <= nowMs;
+      serverOffsetMs !== null &&
+      new Date(normalized.expires_at!).getTime() <= Date.now() + serverOffsetMs;
     if (isExpiredPublic) continue;
     return normalized;
   }
@@ -1061,7 +1071,13 @@ export async function checkPublicRoomAvailabilityById(
 
   const status = String(data.status || '');
   const expiresAt = data.expires_at ? String(data.expires_at) : null;
-  const isExpired = Boolean(expiresAt && new Date(expiresAt) <= new Date());
+  let isExpired = false;
+  if (expiresAt) {
+    const serverOffsetMs = await fetchSupabaseServerTimeOffsetMs();
+    if (serverOffsetMs !== null) {
+      isExpired = new Date(expiresAt).getTime() <= Date.now() + serverOffsetMs;
+    }
+  }
 
   if (status !== 'waiting' || isExpired) {
     return { available: false, status, expiresAt };
@@ -1093,9 +1109,22 @@ export async function fetchSupabaseRoomByCode(
   return { room: normalizeRoomRow(data as Record<string, unknown>) };
 }
 
-export async function fetchSupabaseServerTimeOffsetMs(): Promise<number | null> {
+let cachedServerOffsetMs: number | null = null;
+let cachedServerOffsetAtMs = 0;
+
+export async function fetchSupabaseServerTimeOffsetMs(
+  forceRefresh = false
+): Promise<number | null> {
   if (!supabaseUrl || !supabaseAnonKey || typeof fetch !== 'function') {
     return null;
+  }
+
+  if (
+    !forceRefresh &&
+    cachedServerOffsetMs !== null &&
+    Date.now() - cachedServerOffsetAtMs < 30_000
+  ) {
+    return cachedServerOffsetMs;
   }
 
   try {
@@ -1110,13 +1139,16 @@ export async function fetchSupabaseServerTimeOffsetMs(): Promise<number | null> 
     });
     const t1 = Date.now();
     const dateHeader = res.headers.get('date');
-    if (!dateHeader) return null;
+    if (!dateHeader) return cachedServerOffsetMs;
     const serverMs = Date.parse(dateHeader);
-    if (!Number.isFinite(serverMs) || serverMs <= 0) return null;
+    if (!Number.isFinite(serverMs) || serverMs <= 0) return cachedServerOffsetMs;
     const localMid = (t0 + t1) / 2;
-    return Math.round(serverMs - localMid);
+    const offset = Math.round(serverMs - localMid);
+    cachedServerOffsetMs = offset;
+    cachedServerOffsetAtMs = t1;
+    return offset;
   } catch {
-    return null;
+    return cachedServerOffsetMs;
   }
 }
 

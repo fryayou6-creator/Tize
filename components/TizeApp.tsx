@@ -174,6 +174,7 @@ export default function TizeApp() {
   const [activeRoom, setActiveRoom] = useState<SupabaseRoom | null>(null);
   const [roomProfiles, setRoomProfiles] = useState<Record<string, PlayerBadgeInfo>>({});
   const [serverTimeOffsetMs, setServerTimeOffsetMs] = useState<number>(0);
+  const [hasServerTime, setHasServerTime] = useState<boolean>(false);
   const hasServerDateOffsetRef = useRef<boolean>(false);
 
   const botTimerRef = useRef<number | null>(null);
@@ -964,27 +965,43 @@ export default function TizeApp() {
         : activeRoom.host_id
       : null;
 
-  // Sync local device clock offset against Supabase server time for online Gomoku turns
+  // Sync local device clock offset against Supabase server time for Gomoku rooms & turns
   const activeOnlineRoomIdForClock =
     mode === 'bet_online' && activeRoom?.status === 'playing'
       ? activeRoom.id
       : null;
 
   useEffect(() => {
-    if (!activeOnlineRoomIdForClock) return;
+    if (activeGameTab !== 'gomoku' && !activeOnlineRoomIdForClock) return;
     let cancelled = false;
-    void fetchSupabaseServerTimeOffsetMs().then((offset) => {
+    const forceRefresh = Boolean(activeOnlineRoomIdForClock);
+    void fetchSupabaseServerTimeOffsetMs(forceRefresh).then((offset) => {
       if (cancelled || offset === null || !Number.isFinite(offset)) return;
       hasServerDateOffsetRef.current = true;
+      setHasServerTime(true);
       setServerTimeOffsetMs(offset);
     });
     return () => {
       cancelled = true;
     };
-  }, [activeOnlineRoomIdForClock]);
+  }, [activeGameTab, activeOnlineRoomIdForClock]);
+
+  const latestTurnTimestamp = (() => {
+    const tStart = activeRoom?.turn_started_at ?? null;
+    const tUpd = activeRoom?.updated_at ?? null;
+    if (tStart && tUpd) {
+      const ps = Date.parse(tStart);
+      const pu = Date.parse(tUpd);
+      if (Number.isFinite(pu) && (!Number.isFinite(ps) || pu > ps)) {
+        return tUpd;
+      }
+      return tStart;
+    }
+    return tStart ?? tUpd;
+  })();
 
   const { secondsLeft, isDanger } = useTurnTimer({
-    turnStartedAt: activeRoom?.turn_started_at ?? activeRoom?.updated_at ?? null,
+    turnStartedAt: latestTurnTimestamp,
     durationSeconds: 45,
     serverTimeOffsetMs,
     currentTurnUserId: onlineCurrentTurnUserId,
@@ -1587,7 +1604,16 @@ export default function TizeApp() {
               return res;
             }
             if (res.serverTurnStartedAt || res.serverUpdatedAt) {
-              const serverTs = res.serverTurnStartedAt ?? res.serverUpdatedAt ?? null;
+              const tStart = res.serverTurnStartedAt ?? null;
+              const tUpd = res.serverUpdatedAt ?? null;
+              let serverTs = tStart ?? tUpd;
+              if (tStart && tUpd) {
+                const ps = Date.parse(tStart);
+                const pu = Date.parse(tUpd);
+                if (Number.isFinite(pu) && (!Number.isFinite(ps) || pu > ps)) {
+                  serverTs = tUpd;
+                }
+              }
               if (serverTs && !hasServerDateOffsetRef.current) {
                 const parsed = Date.parse(serverTs);
                 if (Number.isFinite(parsed) && parsed > 0) {
@@ -1601,6 +1627,7 @@ export default function TizeApp() {
                 prev && prev.id === roomSnap.id
                   ? {
                       ...prev,
+                      current_turn: nextTurn,
                       turn_started_at:
                         res.serverTurnStartedAt ?? prev.turn_started_at,
                       updated_at: res.serverUpdatedAt ?? prev.updated_at,
@@ -1817,6 +1844,28 @@ export default function TizeApp() {
             setCurrentPlayer(
               safeRoom.current_turn || (syncedMoves.length % 2 === 0 ? 1 : 2)
             );
+          }
+
+          if (!hasServerDateOffsetRef.current) {
+            const tStart = safeRoom.turn_started_at ?? null;
+            const tUpd = safeRoom.updated_at ?? null;
+            let serverTs = tStart ?? tUpd;
+            if (tStart && tUpd) {
+              const ps = Date.parse(tStart);
+              const pu = Date.parse(tUpd);
+              if (Number.isFinite(pu) && (!Number.isFinite(ps) || pu > ps)) {
+                serverTs = tUpd;
+              }
+            }
+            if (serverTs) {
+              const parsed = Date.parse(serverTs);
+              if (Number.isFinite(parsed) && parsed > 0) {
+                const diff = parsed - Date.now();
+                if (Math.abs(diff) > 2000) {
+                  setServerTimeOffsetMs(diff);
+                }
+              }
+            }
           }
         }
 
@@ -2891,7 +2940,9 @@ export default function TizeApp() {
               activeRoom.status === 'playing') &&
             (activeRoom.is_public !== true ||
               !activeRoom.expires_at ||
-              new Date(activeRoom.expires_at).getTime() > popupClockMs)
+              !hasServerTime ||
+              new Date(activeRoom.expires_at).getTime() >
+                popupClockMs + serverTimeOffsetMs)
               ? activeRoom
               : null
           }
@@ -2922,7 +2973,9 @@ export default function TizeApp() {
               activeRoom.status === 'playing') &&
             (activeRoom.is_public !== true ||
               !activeRoom.expires_at ||
-              new Date(activeRoom.expires_at).getTime() > popupClockMs)
+              !hasServerTime ||
+              new Date(activeRoom.expires_at).getTime() >
+                popupClockMs + serverTimeOffsetMs)
               ? activeRoom
               : null
           }
@@ -2935,6 +2988,8 @@ export default function TizeApp() {
           acceptingChallengeId={acceptingChallengeId}
           listError={publicPopupError}
           refreshing={isRefreshingChallenges}
+          serverTimeOffsetMs={serverTimeOffsetMs}
+          hasServerTime={hasServerTime}
           onCloseKeepActive={handleClosePublicChallengeKeepActive}
           onOpenAuth={() => setShowAuth(true)}
           onCreatePublicChallenge={handleCreatePublicChallenge}
@@ -3001,7 +3056,10 @@ export default function TizeApp() {
               !c.guest_id &&
               c.host_id !== profile.id &&
               !dismissedPopupIds.includes(c.id) &&
-              (!c.expires_at || new Date(c.expires_at).getTime() > popupClockMs)
+              (!c.expires_at ||
+                !hasServerTime ||
+                new Date(c.expires_at).getTime() >
+                  popupClockMs + serverTimeOffsetMs)
           );
           if (!activePopupChallenge) return null;
           return (
@@ -3017,6 +3075,8 @@ export default function TizeApp() {
               }
               accepting={acceptingChallengeId === activePopupChallenge.id}
               error={publicPopupError}
+              serverTimeOffsetMs={serverTimeOffsetMs}
+              hasServerTime={hasServerTime}
               onAccept={handleAcceptPublicChallenge}
               onDecline={handleDeclinePublicChallenge}
               onExpired={handleExpiredIncomingChallenge}
