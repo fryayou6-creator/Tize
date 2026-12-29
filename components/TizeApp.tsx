@@ -1892,11 +1892,18 @@ export default function TizeApp() {
   const activeRoomCode = activeRoom?.code ?? null;
   const activeRoomStatus = activeRoom?.status ?? null;
   const hasMatchOutcome = Boolean(outcome);
+  const handleRemoteRoomUpdateRef = useRef(handleRemoteRoomUpdate);
+
+  useEffect(() => {
+    handleRemoteRoomUpdateRef.current = handleRemoteRoomUpdate;
+  }, [handleRemoteRoomUpdate]);
 
   useEffect(() => {
     if (!activeRoomCode) return;
-    return subscribeToSupabaseRoom(activeRoomCode, handleRemoteRoomUpdate);
-  }, [activeRoomCode, handleRemoteRoomUpdate]);
+    return subscribeToSupabaseRoom(activeRoomCode, (room) => {
+      handleRemoteRoomUpdateRef.current(room);
+    });
+  }, [activeRoomCode]);
 
   // Fallback polling during 'waiting' (every 3s), 'pending_host' (every 2s), AND 'playing' (every 2.5s)
   // so spotty mobile networks never miss a join, host confirmation/cancel, move, win, or finished state.

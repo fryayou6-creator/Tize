@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface UseTurnTimerParams {
   turnStartedAt: string | null;
@@ -24,55 +24,73 @@ export function useTurnTimer({
   onTimeoutForfeit,
 }: UseTurnTimerParams) {
   const [secondsLeft, setSecondsLeft] = useState<number>(durationSeconds);
+  const onTimeoutForfeitRef = useRef(onTimeoutForfeit);
+  const lastTurnKeyRef = useRef<string | null>(null);
+  const triggeredTurnKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    onTimeoutForfeitRef.current = onTimeoutForfeit;
+  }, [onTimeoutForfeit]);
 
   useEffect(() => {
     if (isGameOver || !turnStartedAt || !currentTurnUserId || !myUserId || !opponentUserId) {
+      if (isGameOver) {
+        lastTurnKeyRef.current = null;
+        triggeredTurnKeyRef.current = null;
+      }
+      return;
+    }
+
+    // Never replace turnStartedAt with local device time when the effect re-runs
+    const parsedStart = Date.parse(turnStartedAt);
+    if (!Number.isFinite(parsedStart) || parsedStart <= 0) {
       return;
     }
 
     const safeOffsetMs = Number.isFinite(serverTimeOffsetMs) ? serverTimeOffsetMs : 0;
-    const parsedStart = new Date(turnStartedAt).getTime();
-    const effectiveNowInit = Date.now() + safeOffsetMs;
-    // Guard against stale waiting-room timestamps or unexpected clock skew
-    // relative to server time so a freshly mounted turn never starts expired.
-    const effectiveStartMs =
-      !Number.isFinite(parsedStart) ||
-      effectiveNowInit - parsedStart >= durationSeconds * 1000 ||
-      parsedStart > effectiveNowInit + 5000
-        ? effectiveNowInit
-        : parsedStart;
+    const turnKey = `${currentTurnUserId}:${turnStartedAt}`;
+    const isNewTurn = lastTurnKeyRef.current !== turnKey;
+    if (isNewTurn) {
+      lastTurnKeyRef.current = turnKey;
+      triggeredTurnKeyRef.current = null;
+    }
 
     let cancelled = false;
-    let triggered = false;
     const isMyTurn = currentTurnUserId === myUserId;
 
-    const tick = async () => {
+    const tick = async (allowTimeout: boolean) => {
       if (cancelled) return;
       const effectiveNow = Date.now() + safeOffsetMs;
-      const elapsedSec = Math.max(0, Math.floor((effectiveNow - effectiveStartMs) / 1000));
+      const elapsedSec = Math.max(0, Math.floor((effectiveNow - parsedStart) / 1000));
       const remaining = Math.min(durationSeconds, Math.max(0, durationSeconds - elapsedSec));
 
       setSecondsLeft(remaining);
 
-      if (!triggered) {
+      if (allowTimeout && triggeredTurnKeyRef.current !== turnKey) {
         if (isMyTurn && elapsedSec >= durationSeconds) {
-          triggered = true;
-          await onTimeoutForfeit(myUserId, opponentUserId);
+          triggeredTurnKeyRef.current = turnKey;
+          await onTimeoutForfeitRef.current(myUserId, opponentUserId);
         } else if (!isMyTurn && elapsedSec >= durationSeconds + 2) {
           // If the opponent disconnected on mobile and couldn't send forfeit,
           // the waiting player triggers settlement after a 2s grace buffer;
           // the server RPC verifies the real elapsed clock before paying out.
-          triggered = true;
-          await onTimeoutForfeit(opponentUserId, myUserId);
+          triggeredTurnKeyRef.current = turnKey;
+          await onTimeoutForfeitRef.current(opponentUserId, myUserId);
         }
       }
     };
 
     const rafId = window.requestAnimationFrame(() => {
-      void tick();
+      if (cancelled) return;
+      if (isNewTurn) {
+        // Reset cleanly to 45s on turn switch without firing a false timeout
+        setSecondsLeft(durationSeconds);
+        return;
+      }
+      void tick(true);
     });
     const interval = setInterval(() => {
-      void tick();
+      void tick(true);
     }, 1000);
 
     return () => {
@@ -88,7 +106,6 @@ export function useTurnTimer({
     myUserId,
     opponentUserId,
     isGameOver,
-    onTimeoutForfeit,
   ]);
 
   const clampedSecondsLeft = Math.min(durationSeconds, Math.max(0, secondsLeft));
