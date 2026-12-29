@@ -16,6 +16,7 @@ interface OnlineRoomModalProps {
   hostProfile?: PlayerBadgeInfo | null;
   guestProfile?: PlayerBadgeInfo | null;
   busy: boolean;
+  initialRoomType?: 'paid' | 'free';
   onClose: () => void;
   onOpenAuth: () => void;
   onCreateRoom: (stake: number) => Promise<{ error?: string }>;
@@ -33,6 +34,7 @@ export default function OnlineRoomModal({
   hostProfile,
   guestProfile,
   busy,
+  initialRoomType = 'paid',
   onClose,
   onOpenAuth,
   onCreateRoom,
@@ -42,6 +44,7 @@ export default function OnlineRoomModal({
   onCancelActiveRoom,
 }: OnlineRoomModalProps) {
   const [tab, setTab] = useState<'create' | 'join'>('create');
+  const [roomType, setRoomType] = useState<'paid' | 'free'>(initialRoomType);
   const [stakeText, setStakeText] = useState(
     String(Math.min(MIN_BET, Math.max(MIN_BET, balance)))
   );
@@ -74,6 +77,12 @@ export default function OnlineRoomModal({
     }
     if (isBlockedByActiveRoom && myActiveRoom) {
       setError('Ou deja gen yon defi aktif. Anile li anvan ou kreye yon lòt.');
+      return;
+    }
+    if (roomType === 'free') {
+      setError('');
+      const res = await onCreateRoom(0);
+      if (res.error) setError(res.error);
       return;
     }
     if (!Number.isFinite(parsedStake) || parsedStake < MIN_BET) {
@@ -136,7 +145,9 @@ export default function OnlineRoomModal({
         <div className="flex items-start justify-between gap-4 mb-5">
           <div>
             <p className="text-xs font-medium text-[#e50914] mb-1">
-              Pari Enliy · An Dirèk
+              {(activeRoom ? activeRoom.stake === 0 : roomType === 'free')
+                ? 'Pati Prive Gratis · 0 HTG'
+                : 'Pari Enliy · An Dirèk'}
             </p>
             <h2 id="online-modal-title" className="font-display text-xl font-bold text-white">
               {activeRoom ? 'Ap Tann Advèsè' : 'Kreye oswa Antre nan Chanm'}
@@ -247,32 +258,50 @@ export default function OnlineRoomModal({
               </div>
             </div>
 
-            <div className="rounded-xl bg-[#0b0b0d] border border-white/[0.08] p-4 space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-[#a1a1aa]">Miz pa jwè</span>
-                <span className="font-mono tabular-nums text-white font-semibold">
-                  {formatHTG(activeRoom.stake)}
-                </span>
+            {activeRoom.stake === 0 ? (
+              <div className="rounded-xl bg-[#0b0b0d] border border-white/[0.08] p-4 space-y-2 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-[#a1a1aa]">Tip pati</span>
+                  <span className="font-semibold text-white">Pati Prive Gratis</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#a1a1aa]">Miz pa jwè</span>
+                  <span className="font-mono tabular-nums text-emerald-400 font-bold">
+                    0 HTG
+                  </span>
+                </div>
+                <p className="pt-2 border-t border-white/[0.08] text-xs text-[#a1a1aa]">
+                  Menm tablo 50×50, revèy 45s, ak règ sòti/forfè — san okenn kòb HTG.
+                </p>
               </div>
-              <div className="flex justify-between">
-                <span className="text-[#a1a1aa]">Pòt total</span>
-                <span className="font-mono tabular-nums text-white font-semibold">
-                  {formatHTG(activeRoom.pot)}
-                </span>
+            ) : (
+              <div className="rounded-xl bg-[#0b0b0d] border border-white/[0.08] p-4 space-y-2 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-[#a1a1aa]">Miz pa jwè</span>
+                  <span className="font-mono tabular-nums text-white font-semibold">
+                    {formatHTG(activeRoom.stake)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#a1a1aa]">Pòt total</span>
+                  <span className="font-mono tabular-nums text-white font-semibold">
+                    {formatHTG(activeRoom.pot)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#a1a1aa]">Frè Tizè (10%)</span>
+                  <span className="font-mono tabular-nums text-[#a1a1aa]">
+                    −{formatHTG(activeRoom.fee)}
+                  </span>
+                </div>
+                <div className="pt-2 border-t border-white/[0.08] flex justify-between font-bold">
+                  <span className="text-white">Ganyan an pran (90%)</span>
+                  <span className="font-mono tabular-nums text-emerald-400">
+                    {formatHTG(activeRoom.winner_payout)}
+                  </span>
+                </div>
               </div>
-              <div className="flex justify-between">
-                <span className="text-[#a1a1aa]">Frè Tizè (10%)</span>
-                <span className="font-mono tabular-nums text-[#a1a1aa]">
-                  −{formatHTG(activeRoom.fee)}
-                </span>
-              </div>
-              <div className="pt-2 border-t border-white/[0.08] flex justify-between font-bold">
-                <span className="text-white">Ganyan an pran (90%)</span>
-                <span className="font-mono tabular-nums text-emerald-400">
-                  {formatHTG(activeRoom.winner_payout)}
-                </span>
-              </div>
-            </div>
+            )}
 
             <div className="flex items-center justify-center gap-2 text-sm text-[#a1a1aa]">
               <Loader2 className="h-4 w-4 animate-spin text-[#e50914]" />
@@ -286,7 +315,11 @@ export default function OnlineRoomModal({
               className="w-full h-11 flex items-center justify-center gap-2 rounded-xl bg-transparent hover:bg-white/5 border border-white/15 text-sm font-semibold text-[#a1a1aa] hover:text-white disabled:opacity-50 transition"
             >
               {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-              <span>Fèmen chanm datant lan (ranbouse miz)</span>
+              <span>
+                {activeRoom.stake === 0
+                  ? 'Fèmen chanm datant lan'
+                  : 'Fèmen chanm datant lan (ranbouse miz)'}
+              </span>
             </button>
           </div>
         ) : (
@@ -325,63 +358,114 @@ export default function OnlineRoomModal({
 
             {tab === 'create' ? (
               <form onSubmit={(e) => void handleCreate(e)} className="space-y-4">
-                <div>
-                  <div className="flex justify-between items-center mb-2">
-                    <label htmlFor="room-stake" className="text-sm font-medium text-white">
-                      Miz pa jwè (Min. 250 HTG)
-                    </label>
-                    <span className="text-xs font-mono tabular-nums text-[#a1a1aa]">
-                      Balans: {formatHTG(balance)}
-                    </span>
-                  </div>
-                  <input
-                    id="room-stake"
-                    type="number"
-                    inputMode="numeric"
-                    min={MIN_BET}
-                    max={balance}
-                    step={50}
-                    value={stakeText}
-                    onChange={(e) => {
-                      setStakeText(e.target.value);
+                <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#0b0b0d] p-1 border border-white/[0.06]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRoomType('paid');
                       setError('');
                     }}
-                    className="w-full h-12 rounded-xl bg-[#0b0b0d] border border-white/15 px-4 font-mono tabular-nums text-lg font-bold text-white focus:border-[#e50914]"
-                  />
-                  <div className="mt-2 grid grid-cols-3 gap-2">
-                    {[250, 500, 1000].map((amt) => (
-                      <button
-                        key={amt}
-                        type="button"
-                        disabled={amt > balance}
-                        onClick={() => {
-                          setStakeText(String(amt));
-                          setError('');
-                        }}
-                        className="h-9 rounded-lg bg-[#0b0b0d] hover:bg-white/10 border border-white/10 font-mono tabular-nums text-xs font-semibold text-white disabled:opacity-35"
-                      >
-                        {amt} HTG
-                      </button>
-                    ))}
-                  </div>
+                    className={`h-9 rounded-lg text-xs font-semibold transition ${
+                      roomType === 'paid'
+                        ? 'bg-white text-[#0b0b0d]'
+                        : 'text-[#a1a1aa] hover:text-white'
+                    }`}
+                  >
+                    Pari (HTG)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRoomType('free');
+                      setError('');
+                    }}
+                    className={`h-9 rounded-lg text-xs font-semibold transition ${
+                      roomType === 'free'
+                        ? 'bg-white text-[#0b0b0d]'
+                        : 'text-[#a1a1aa] hover:text-white'
+                    }`}
+                  >
+                    Gratis (0 HTG)
+                  </button>
                 </div>
 
-                <div className="rounded-xl bg-[#0b0b0d] border border-white/[0.08] p-4 space-y-2 text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-[#a1a1aa]">Pòt total (2 × miz)</span>
-                    <span className="font-mono tabular-nums text-white">{formatHTG(pot)}</span>
+                {roomType === 'free' ? (
+                  <div className="rounded-xl bg-[#0b0b0d] border border-white/[0.08] p-4 space-y-2 text-sm">
+                    <div className="flex justify-between">
+                      <span className="text-[#a1a1aa]">Miz pa jwè</span>
+                      <span className="font-mono tabular-nums font-bold text-emerald-400">
+                        0 HTG (Gratis)
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#a1a1aa]">Pòt / Frè Tizè</span>
+                      <span className="font-mono tabular-nums text-white">0 HTG</span>
+                    </div>
+                    <p className="pt-2 border-t border-white/[0.08] text-xs text-[#a1a1aa] leading-relaxed">
+                      Jwe ak yon zanmi pa kòd sou tablo 50×50 la ak revèy 45s epi menm règ sòti/forfè a. Okenn balans HTG p ap chanje.
+                    </p>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#a1a1aa]">Frè platfòm Tizè (10%)</span>
-                    <span className="font-mono tabular-nums text-[#a1a1aa]">−{formatHTG(fee)}</span>
-                  </div>
-                  <div className="pt-2 border-t border-white/[0.08] flex justify-between font-bold">
-                    <span className="text-white">Ganyan an pran (90%)</span>
-                    <span className="font-mono tabular-nums text-emerald-400">
-                      {formatHTG(winnerPayout)}
-                    </span>
-                  </div>
-                </div>
+                ) : (
+                  <>
+                    <div>
+                      <div className="flex justify-between items-center mb-2">
+                        <label htmlFor="room-stake" className="text-sm font-medium text-white">
+                          Miz pa jwè (Min. 250 HTG)
+                        </label>
+                        <span className="text-xs font-mono tabular-nums text-[#a1a1aa]">
+                          Balans: {formatHTG(balance)}
+                        </span>
+                      </div>
+                      <input
+                        id="room-stake"
+                        type="number"
+                        inputMode="numeric"
+                        min={MIN_BET}
+                        max={balance}
+                        step={50}
+                        value={stakeText}
+                        onChange={(e) => {
+                          setStakeText(e.target.value);
+                          setError('');
+                        }}
+                        className="w-full h-12 rounded-xl bg-[#0b0b0d] border border-white/15 px-4 font-mono tabular-nums text-lg font-bold text-white focus:border-[#e50914]"
+                      />
+                      <div className="mt-2 grid grid-cols-3 gap-2">
+                        {[250, 500, 1000].map((amt) => (
+                          <button
+                            key={amt}
+                            type="button"
+                            disabled={amt > balance}
+                            onClick={() => {
+                              setStakeText(String(amt));
+                              setError('');
+                            }}
+                            className="h-9 rounded-lg bg-[#0b0b0d] hover:bg-white/10 border border-white/10 font-mono tabular-nums text-xs font-semibold text-white disabled:opacity-35"
+                          >
+                            {amt} HTG
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl bg-[#0b0b0d] border border-white/[0.08] p-4 space-y-2 text-sm">
+                      <div className="flex justify-between">
+                        <span className="text-[#a1a1aa]">Pòt total (2 × miz)</span>
+                        <span className="font-mono tabular-nums text-white">{formatHTG(pot)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-[#a1a1aa]">Frè platfòm Tizè (10%)</span>
+                        <span className="font-mono tabular-nums text-[#a1a1aa]">−{formatHTG(fee)}</span>
+                      </div>
+                      <div className="pt-2 border-t border-white/[0.08] flex justify-between font-bold">
+                        <span className="text-white">Ganyan an pran (90%)</span>
+                        <span className="font-mono tabular-nums text-emerald-400">
+                          {formatHTG(winnerPayout)}
+                        </span>
+                      </div>
+                    </div>
+                  </>
+                )}
 
                 {isBlockedByActiveRoom && myActiveRoom && (
                   <div className="rounded-xl bg-[#e50914]/15 border border-[#e50914]/45 p-3.5 space-y-2.5">
@@ -434,7 +518,11 @@ export default function OnlineRoomModal({
                   className="w-full h-12 flex items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] disabled:bg-white/10 disabled:text-[#a1a1aa] disabled:cursor-not-allowed text-white text-sm font-bold transition active:scale-[0.98]"
                 >
                   {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-                  <span>Kreye Chanm an Dirèk</span>
+                  <span>
+                    {roomType === 'free'
+                      ? 'Kreye Chanm Gratis (0 HTG)'
+                      : 'Kreye Chanm an Dirèk'}
+                  </span>
                 </button>
               </form>
             ) : (

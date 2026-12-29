@@ -34,7 +34,8 @@ export default function ResultModal({
   onMainMenu,
 }: ResultModalProps) {
   const isDraw = outcome.winner === 'draw';
-  const isBetting = mode === 'bet_online';
+  const isFreeOnline = mode === 'bet_online' && outcome.stake === 0;
+  const isBetting = mode === 'bet_online' && outcome.stake > 0;
 
   let headline = '';
   let subtitle = '';
@@ -146,6 +147,13 @@ export default function ResultModal({
           </div>
         )}
 
+        {isFreeOnline && (
+          <div className="mt-4 rounded-xl bg-[#0b0b0d] border border-white/[0.08] px-4 py-3 text-sm flex items-center justify-between">
+            <span className="text-[#a1a1aa]">Pati Prive Gratis</span>
+            <span className="font-mono tabular-nums font-bold text-white">0 HTG</span>
+          </div>
+        )}
+
         {isBetting && (
           <div className="mt-5 rounded-xl bg-[#0b0b0d] border border-white/[0.08] p-4 space-y-2 text-sm text-left">
             <div className="flex justify-between">
@@ -209,7 +217,7 @@ export default function ResultModal({
             className="w-full h-12 flex items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] text-white text-sm font-bold transition active:scale-[0.98]"
           >
             <RotateCcw className="h-4 w-4" />
-            <span>{isBetting ? 'Nouvo Pari' : 'Rejwe'}</span>
+            <span>{isBetting ? 'Nouvo Pari' : isFreeOnline ? 'Nouvo Pati Gratis' : 'Rejwe'}</span>
           </button>
 
           <div className="grid grid-cols-2 gap-2.5">

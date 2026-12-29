@@ -39,6 +39,7 @@ import { supabase } from '@/lib/supabase';
 import { useTurnTimer } from '@/hooks/useTurnTimer';
 import {
   appendSupabaseMove,
+  cancelFreeSupabaseRoom,
   cancelSupabaseRoom,
   checkPublicRoomAvailabilityById,
   createSupabaseRoom,
@@ -48,6 +49,8 @@ import {
   fetchProfileById,
   fetchProfilesByIds,
   fetchSupabaseRoomByCode,
+  finishFreeSupabaseRoom,
+  forfeitFreeSupabaseRoomKeepalive,
   forfeitSupabaseRoom,
   forfeitSupabaseRoomKeepalive,
   settleSupabaseRoom,
@@ -127,6 +130,7 @@ export default function TizeApp() {
     'deposit' | 'withdraw' | 'requests' | null
   >(null);
   const [showOnlineModal, setShowOnlineModal] = useState(false);
+  const [onlineModalInitialType, setOnlineModalInitialType] = useState<'paid' | 'free'>('paid');
   const [showPublicChallengeModal, setShowPublicChallengeModal] = useState(false);
   const [publicChallengeModalView, setPublicChallengeModalView] = useState<
     'lobby' | 'waiting'
@@ -472,8 +476,9 @@ export default function TizeApp() {
       if (outcomeRef.current) return;
 
       const isOnline = matchMode === 'bet_online';
-      const isBetting = isOnline;
-      const breakdown = computeBetBreakdown(matchStake, isOnline);
+      const isFreeOnline = isOnline && matchStake === 0;
+      const isBetting = isOnline && matchStake > 0;
+      const breakdown = computeBetBreakdown(matchStake, isBetting);
       const resolvedReason: 'five_in_a_row' | 'timeout' | 'draw' | 'forfeit' =
         winner === 'draw' ? 'draw' : reason ?? 'five_in_a_row';
 
@@ -504,11 +509,9 @@ export default function TizeApp() {
       let netChange = 0;
       let payout = 0;
 
-      const currProfile = profileRef.current;
-
       if (winner === 'draw') {
         playerWon = undefined;
-        if (isOnline) {
+        if (isBetting) {
           payout = breakdown.stake;
           netChange = 0;
         }
@@ -516,7 +519,7 @@ export default function TizeApp() {
         playerWon = undefined;
       } else {
         playerWon = winner === matchPlayerColor;
-        if (isOnline) {
+        if (isBetting) {
           if (playerWon) {
             payout = breakdown.winnerPayout;
             netChange = payout - breakdown.stake;
@@ -539,8 +542,8 @@ export default function TizeApp() {
         payout,
       };
 
-      // Online Betting: STOP the 45s timer and show Victory/Defeat immediately on both phones
-      // BEFORE awaiting network settlement/balance refresh.
+      // Online matches (paid & free private): STOP the 45s timer and show Victory/Defeat immediately
+      // BEFORE awaiting network finish/settlement/balance refresh.
       if (isOnline) {
         outcomeRef.current = nextOutcome;
         setOutcome(nextOutcome);
@@ -560,9 +563,9 @@ export default function TizeApp() {
           winner,
           playerColor: matchPlayerColor,
           movesCount,
-          stake: breakdown.stake,
-          pot: breakdown.pot,
-          fee: breakdown.fee,
+          stake: isBetting ? breakdown.stake : 0,
+          pot: isBetting ? breakdown.pot : 0,
+          fee: isBetting ? breakdown.fee : 0,
           netChange,
         };
         setHistory((prev) => [onlineEntry, ...prev].slice(0, 100));
@@ -600,50 +603,83 @@ export default function TizeApp() {
                 ? roomSnapshot.host_username || 'Nwa'
                 : roomSnapshot.guest_username || 'Wouj';
 
-            const rpcRes = await settleSupabaseRoom(
-              roomSnapshot.id,
-              winnerId,
-              winnerUsername,
-              movesCount,
-              resolvedReason === 'forfeit' ? 'timeout' : resolvedReason
-            );
-            if (!rpcRes.ok) {
-              finishCalledForRoomRef.current = null;
-              console.error('[Tizè bet_online] settle_room echwe:', rpcRes.error);
-              showErrorToast(
-                rpcRes.error || 'Nou pa rive finalize rezilta pari a sou sèvè a.'
+            if (isFreeOnline && roomSnapshot.is_public !== true) {
+              // Free private room: close directly as finished with 0 HTG (NEVER call settle_room)
+              const freeRes = await finishFreeSupabaseRoom(
+                roomSnapshot.id,
+                winnerId,
+                winnerUsername
               );
-            } else {
-              const settledPayout =
-                typeof rpcRes.payout === 'number' && rpcRes.payout > 0
-                  ? rpcRes.payout
-                  : breakdown.winnerPayout;
-              const settledAt = rpcRes.finishedAt || new Date().toISOString();
-              setActiveRoom((prev) =>
-                prev && prev.id === roomSnapshot.id
-                  ? {
-                      ...prev,
-                      status: 'finished',
-                      winner_id: rpcRes.winnerId ?? winnerId,
-                      winner_username: rpcRes.winnerUsername ?? winnerUsername,
-                      winner_payout: settledPayout,
-                      payout: settledPayout,
-                      finished_at: settledAt,
-                    }
-                  : prev
-              );
-              if (typeof rpcRes.newBalance === 'number') {
-                setProfile((prev) =>
-                  prev ? { ...prev, balance: rpcRes.newBalance! } : prev
+              if (!freeRes.ok) {
+                finishCalledForRoomRef.current = null;
+                console.error('[Tizè free_private] finish failed:', freeRes.error);
+                showErrorToast(
+                  freeRes.error || 'Nou pa rive finalize pati gratis la sou sèvè a.'
                 );
+              } else {
+                const settledAt = freeRes.finishedAt || new Date().toISOString();
+                setActiveRoom((prev) =>
+                  prev && prev.id === roomSnapshot.id
+                    ? {
+                        ...prev,
+                        status: 'finished',
+                        winner_id: freeRes.winnerId ?? winnerId,
+                        winner_username: freeRes.winnerUsername ?? winnerUsername,
+                        pot: 0,
+                        fee: 0,
+                        winner_payout: 0,
+                        payout: 0,
+                        finished_at: settledAt,
+                      }
+                    : prev
+                );
+              }
+            } else {
+              const rpcRes = await settleSupabaseRoom(
+                roomSnapshot.id,
+                winnerId,
+                winnerUsername,
+                movesCount,
+                resolvedReason === 'forfeit' ? 'timeout' : resolvedReason
+              );
+              if (!rpcRes.ok) {
+                finishCalledForRoomRef.current = null;
+                console.error('[Tizè bet_online] settle_room echwe:', rpcRes.error);
+                showErrorToast(
+                  rpcRes.error || 'Nou pa rive finalize rezilta pari a sou sèvè a.'
+                );
+              } else {
+                const settledPayout =
+                  typeof rpcRes.payout === 'number' && rpcRes.payout > 0
+                    ? rpcRes.payout
+                    : breakdown.winnerPayout;
+                const settledAt = rpcRes.finishedAt || new Date().toISOString();
+                setActiveRoom((prev) =>
+                  prev && prev.id === roomSnapshot.id
+                    ? {
+                        ...prev,
+                        status: 'finished',
+                        winner_id: rpcRes.winnerId ?? winnerId,
+                        winner_username: rpcRes.winnerUsername ?? winnerUsername,
+                        winner_payout: settledPayout,
+                        payout: settledPayout,
+                        finished_at: settledAt,
+                      }
+                    : prev
+                );
+                if (typeof rpcRes.newBalance === 'number') {
+                  setProfile((prev) =>
+                    prev ? { ...prev, balance: rpcRes.newBalance! } : prev
+                  );
+                }
               }
             }
           }
         }
 
-        // Refresh authoritative balance for BOTH players (winner AND loser) immediately
+        // Refresh authoritative balance for paid matches only (free rooms never change HTG balance)
         const latestProfile = profileRef.current;
-        if (latestProfile) {
+        if (isBetting && latestProfile) {
           await refreshProfileAndTransactions(latestProfile.id, latestProfile.email);
 
           // Confirm balance again shortly after in case the opponent's finish_match RPC
@@ -827,16 +863,19 @@ export default function TizeApp() {
 
       finishCalledForRoomRef.current = roomSnap.id;
 
-      const rpcRes = await settleSupabaseRoom(
-        roomSnap.id,
-        winnerId,
-        winnerUsername,
-        movesCount,
-        'timeout'
-      );
+      const isFreePrivate = roomSnap.stake === 0 && roomSnap.is_public !== true;
+      const rpcRes = isFreePrivate
+        ? await finishFreeSupabaseRoom(roomSnap.id, winnerId, winnerUsername)
+        : await settleSupabaseRoom(
+            roomSnap.id,
+            winnerId,
+            winnerUsername,
+            movesCount,
+            'timeout'
+          );
       if (!rpcRes.ok) {
         finishCalledForRoomRef.current = null;
-        console.error('[Tizè timeout] settle_room echwe:', rpcRes.error);
+        console.error('[Tizè timeout] finish echwe:', rpcRes.error);
         showErrorToast(
           rpcRes.error || 'Nou pa rive finalize forfè tan fini an sou sèvè a.'
         );
@@ -856,17 +895,20 @@ export default function TizeApp() {
           : roomSnap.guest_username || 'Wouj');
       const winnerColor: Player =
         resolvedWinnerId === roomSnap.host_id ? 1 : 2;
-      const timeoutBreakdown = computeBetBreakdown(roomSnap.stake, true);
-      const settledPayout =
-        typeof rpcRes.payout === 'number' && rpcRes.payout > 0
-          ? rpcRes.payout
-          : timeoutBreakdown.winnerPayout;
+      const timeoutBreakdown = computeBetBreakdown(roomSnap.stake, !isFreePrivate);
+      const settledPayout = isFreePrivate
+        ? 0
+        : 'payout' in rpcRes && typeof rpcRes.payout === 'number' && rpcRes.payout > 0
+        ? rpcRes.payout
+        : timeoutBreakdown.winnerPayout;
       const settledAt = rpcRes.finishedAt || new Date().toISOString();
 
-      if (typeof rpcRes.newBalance === 'number') {
-        setProfile((prev) =>
-          prev ? { ...prev, balance: rpcRes.newBalance! } : prev
-        );
+      const nextBal =
+        !isFreePrivate && 'newBalance' in rpcRes && typeof rpcRes.newBalance === 'number'
+          ? rpcRes.newBalance
+          : null;
+      if (nextBal !== null) {
+        setProfile((prev) => (prev ? { ...prev, balance: nextBal } : prev));
       }
 
       const settledRoom: SupabaseRoom = {
@@ -874,6 +916,8 @@ export default function TizeApp() {
         status: 'finished',
         winner_id: resolvedWinnerId,
         winner_username: resolvedWinnerUsername,
+        pot: isFreePrivate ? 0 : roomSnap.pot,
+        fee: isFreePrivate ? 0 : roomSnap.fee,
         winner_payout: settledPayout,
         payout: settledPayout,
         finished_at: settledAt,
@@ -935,7 +979,8 @@ export default function TizeApp() {
         return { error: 'Ou dwe konekte anvan ou kreye yon chanm.' };
       }
 
-      if (betAmount < 250 || betAmount > currProfile.balance) {
+      const isFreePrivate = betAmount === 0;
+      if (!isFreePrivate && (betAmount < 250 || betAmount > currProfile.balance)) {
         return {
           error: `Miz la dwe ant 250 HTG ak ${formatHTG(currProfile.balance)}.`,
         };
@@ -965,12 +1010,14 @@ export default function TizeApp() {
         return { error: errMsg };
       }
 
-      if (typeof res.newBalance === 'number') {
-        setProfile((prev) =>
-          prev ? { ...prev, balance: res.newBalance! } : prev
-        );
+      if (!isFreePrivate) {
+        if (typeof res.newBalance === 'number') {
+          setProfile((prev) =>
+            prev ? { ...prev, balance: res.newBalance! } : prev
+          );
+        }
+        void refreshProfileAndTransactions(currProfile.id, currProfile.email);
       }
-      void refreshProfileAndTransactions(currProfile.id, currProfile.email);
 
       playClickSound(prefsRef.current.soundEnabled);
 
@@ -1088,14 +1135,16 @@ export default function TizeApp() {
         return { error: res.error || 'Erè pandan apèl join_room_by_code.' };
       }
 
-      if (typeof res.newBalance === 'number') {
-        setProfile((prev) =>
-          prev ? { ...prev, balance: res.newBalance! } : prev
-        );
-      }
+      if (res.room.stake > 0) {
+        if (typeof res.newBalance === 'number') {
+          setProfile((prev) =>
+            prev ? { ...prev, balance: res.newBalance! } : prev
+          );
+        }
 
-      // Immediately refresh authoritative profile balance so the second player sees the stake deducted right away
-      await refreshProfileAndTransactions(currProfile.id, currProfile.email);
+        // Immediately refresh authoritative profile balance so the second player sees the stake deducted right away
+        await refreshProfileAndTransactions(currProfile.id, currProfile.email);
+      }
 
       playClickSound(prefsRef.current.soundEnabled);
       const myColor: Player = res.room.host_id === currProfile.id ? 1 : 2;
@@ -1115,8 +1164,11 @@ export default function TizeApp() {
     const currProfile = profileRef.current;
 
     if (roomSnap && roomSnap.status === 'waiting' && currProfile) {
+      const isFreePrivate = roomSnap.stake === 0 && roomSnap.is_public !== true;
       setOnlineBusy(true);
-      const res = await cancelSupabaseRoom(roomSnap.id, 'cancelled');
+      const res = isFreePrivate
+        ? await cancelFreeSupabaseRoom(roomSnap.id)
+        : await cancelSupabaseRoom(roomSnap.id, 'cancelled');
       setOnlineBusy(false);
 
       if (!res.ok) {
@@ -1126,12 +1178,16 @@ export default function TizeApp() {
         return;
       }
 
-      if (typeof res.newBalance === 'number') {
-        setProfile((prev) =>
-          prev ? { ...prev, balance: res.newBalance! } : prev
-        );
+      if (!isFreePrivate) {
+        const nextBal =
+          'newBalance' in res && typeof res.newBalance === 'number'
+            ? res.newBalance
+            : null;
+        if (nextBal !== null) {
+          setProfile((prev) => (prev ? { ...prev, balance: nextBal } : prev));
+        }
+        await refreshProfileAndTransactions(currProfile.id, currProfile.email);
       }
-      await refreshProfileAndTransactions(currProfile.id, currProfile.email);
     }
 
     setActiveRoom(null);
@@ -1193,7 +1249,10 @@ export default function TizeApp() {
           roomSnap?.id === targetId &&
           roomSnap.is_public !== true &&
           roomSnap.status === 'waiting';
-        const res = isPrivateWaiting
+        const isFreePrivateWaiting = isPrivateWaiting && roomSnap.stake === 0;
+        const res = isFreePrivateWaiting
+          ? await cancelFreeSupabaseRoom(targetId)
+          : isPrivateWaiting
           ? await cancelSupabaseRoom(targetId, 'cancelled')
           : await respondToPublicChallenge(targetId, false);
         setOnlineBusy(false);
@@ -1205,12 +1264,16 @@ export default function TizeApp() {
           return;
         }
 
-        if (typeof res.newBalance === 'number') {
-          setProfile((prev) =>
-            prev ? { ...prev, balance: res.newBalance! } : prev
-          );
+        if (!isFreePrivateWaiting) {
+          const nextBal =
+            'newBalance' in res && typeof res.newBalance === 'number'
+              ? res.newBalance
+              : null;
+          if (nextBal !== null) {
+            setProfile((prev) => (prev ? { ...prev, balance: nextBal } : prev));
+          }
+          await refreshProfileAndTransactions(currProfile.id, currProfile.email);
         }
-        await refreshProfileAndTransactions(currProfile.id, currProfile.email);
       }
 
       if (!targetId || roomSnap?.id === targetId) {
@@ -2014,7 +2077,27 @@ export default function TizeApp() {
         roomSnap.status === 'playing' &&
         !outcomeRef.current
       ) {
-        forfeitSupabaseRoomKeepalive(roomSnap.id, accessTokenRef.current);
+        if (roomSnap.stake === 0 && roomSnap.is_public !== true) {
+          const currProfile = profileRef.current;
+          const winnerId =
+            currProfile && roomSnap.host_id === currProfile.id
+              ? roomSnap.guest_id
+              : roomSnap.host_id;
+          const winnerUsername =
+            winnerId === roomSnap.host_id
+              ? roomSnap.host_username || 'Nwa'
+              : roomSnap.guest_username || 'Wouj';
+          if (winnerId) {
+            forfeitFreeSupabaseRoomKeepalive(
+              roomSnap.id,
+              winnerId,
+              winnerUsername,
+              accessTokenRef.current
+            );
+          }
+        } else {
+          forfeitSupabaseRoomKeepalive(roomSnap.id, accessTokenRef.current);
+        }
       }
     };
 
@@ -2051,6 +2134,32 @@ export default function TizeApp() {
       return true;
     }
 
+    if (roomSnap.stake === 0 && roomSnap.is_public !== true) {
+      const winnerId =
+        currProfile && roomSnap.host_id === currProfile.id
+          ? roomSnap.guest_id
+          : roomSnap.host_id;
+      const winnerUsername =
+        winnerId === roomSnap.host_id
+          ? roomSnap.host_username || 'Nwa'
+          : roomSnap.guest_username || 'Wouj';
+      setForfeitBusy(true);
+      const res = await finishFreeSupabaseRoom(
+        roomSnap.id,
+        winnerId ?? null,
+        winnerUsername
+      );
+      setForfeitBusy(false);
+
+      if (!res.ok) {
+        showErrorToast(
+          res.error || 'Nou pa rive anrejistre abandòn pati gratis la sou sèvè a.'
+        );
+        return false;
+      }
+      return true;
+    }
+
     setForfeitBusy(true);
     const res = await forfeitSupabaseRoom(roomSnap.id);
     setForfeitBusy(false);
@@ -2081,6 +2190,7 @@ export default function TizeApp() {
 
     setConfirmLeave(null);
     if (mode === 'bet_online') {
+      setOnlineModalInitialType(stake === 0 ? 'free' : 'paid');
       setActiveRoom(null);
       setScreen('menu');
       setShowOnlineModal(true);
@@ -2136,6 +2246,7 @@ export default function TizeApp() {
       void refreshProfileAndTransactions(currProfile.id, currProfile.email);
     }
     if (mode === 'bet_online') {
+      setOnlineModalInitialType(stake === 0 ? 'free' : 'paid');
       setActiveRoom(null);
       setShowOnlineModal(true);
     } else {
@@ -2233,11 +2344,14 @@ export default function TizeApp() {
   const contextLabel = (() => {
     if (mode === 'free_local') return '2 Jwè Lokal · Gratis';
     if (mode === 'free_bot') return `Kont Bot · ${getDifficultyLabel(difficulty)}`;
-    const potInfo = computeBetBreakdown(stake, true);
     const opponentName =
       playerColor === 1
         ? activeRoom?.guest_username || 'Wouj'
         : activeRoom?.host_username || 'Nwa';
+    if (stake === 0) {
+      return `Chanm ${activeRoom?.code ?? ''} · Kont ${opponentName} · Gratis (0 HTG)`;
+    }
+    const potInfo = computeBetBreakdown(stake, true);
     return `Chanm ${activeRoom?.code ?? ''} · Kont ${opponentName} · Pòt ${formatHTG(
       potInfo.winnerPayout
     )}`;
@@ -2287,11 +2401,24 @@ export default function TizeApp() {
           history={history}
           onStartLocalFree={startLocalFree}
           onStartBotFree={startBotFree}
+          onOpenFreePrivateOnline={() => {
+            const currProfile = requireAuth(
+              'Konekte oswa kreye yon kont pou kreye oswa antre nan yon Pati Prive Gratis.'
+            );
+            if (!currProfile) return;
+            setOnlineModalInitialType('free');
+            setShowOnlineModal(true);
+            void fetchMyActiveRoom(currProfile.id).then((myActive) => {
+              if (!myActive) return;
+              setActiveRoom(myActive);
+            });
+          }}
           onOpenBetOnline={() => {
             const currProfile = requireAuth(
               'Konekte oswa kreye yon kont pou jwe Pari Enliy.'
             );
             if (!currProfile) return;
+            setOnlineModalInitialType('paid');
             setShowOnlineModal(true);
             void fetchMyActiveRoom(currProfile.id).then((myActive) => {
               if (!myActive) return;
@@ -2624,6 +2751,7 @@ export default function TizeApp() {
           hostProfile={hostProfileBadge}
           guestProfile={guestProfileBadge}
           busy={onlineBusy}
+          initialRoomType={onlineModalInitialType}
           onClose={() => setShowOnlineModal(false)}
           onOpenAuth={() => setShowAuth(true)}
           onCreateRoom={handleCreateOnlineRoom}
@@ -2784,7 +2912,9 @@ export default function TizeApp() {
               Kite / Sòti nan pati a
             </h3>
             <p className="mt-2 text-sm text-[#a1a1aa] leading-relaxed">
-              Si ou sòti, ou ap pèdi pati a otomatikman (miz {formatHTG(stake)}). Èske ou vle kontinye?
+              {stake === 0
+                ? 'Si ou sòti, ou ap pèdi pati a otomatikman (Gratis · 0 HTG). Èske ou vle kontinye?'
+                : `Si ou sòti, ou ap pèdi pati a otomatikman (miz ${formatHTG(stake)}). Èske ou vle kontinye?`}
             </p>
             <div className="mt-5 grid grid-cols-2 gap-3">
               <button

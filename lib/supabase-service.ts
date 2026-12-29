@@ -645,10 +645,11 @@ export async function createSupabaseRoom(
   if (!supabase) return { room: null, error: SUPABASE_MISSING_CONFIG_MSG };
 
   const safeStake = Math.floor(stake);
-  if (!Number.isFinite(safeStake) || safeStake < MIN_BET) {
+  const isFreePrivate = !isPublic && safeStake === 0;
+  if (!isFreePrivate && (!Number.isFinite(safeStake) || safeStake < MIN_BET)) {
     return { room: null, error: `Miz minimòm nan se ${MIN_BET} HTG.` };
   }
-  if (safeStake > profile.balance) {
+  if (!isFreePrivate && safeStake > profile.balance) {
     return { room: null, error: 'Ou pa gen ase kòb nan balans ou pou miz sa a.' };
   }
 
@@ -720,6 +721,19 @@ export async function createSupabaseRoom(
   }
 
   console.error('[Tizè create_room] Erè RPC:', lastError);
+  const rawLastMsg = (lastError?.message || '').toLowerCase();
+  if (
+    isFreePrivate &&
+    (rawLastMsg.includes('250') ||
+      rawLastMsg.includes('rooms_stake_check') ||
+      rawLastMsg.includes('stake'))
+  ) {
+    return {
+      room: null,
+      error:
+        'Baz done Supabase la poko mete ajou pou Pati Prive Gratis (0 HTG). Kouri nouvo script supabase/schema.sql la nan Supabase SQL Editor.',
+    };
+  }
   return {
     room: null,
     error: formatRoomRpcError(
@@ -1311,6 +1325,158 @@ export function forfeitSupabaseRoomKeepalive(
         Authorization: `Bearer ${accessToken}`,
       },
       body: JSON.stringify({ p_room_id: roomId }),
+    }).catch(() => {
+      // Ignore network abort during page teardown
+    });
+  } catch {
+    // Ignore teardown exceptions
+  }
+}
+
+// =========================================================================
+// FREE PRIVATE ROOMS (stake = 0, is_public = false)
+// Never call settle_room, forfeit_room, or cancel_waiting_room so no HTG
+// balance transaction ever runs.
+// =========================================================================
+
+export async function cancelFreeSupabaseRoom(
+  roomId: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: SUPABASE_MISSING_CONFIG_MSG };
+  if (!roomId) return { ok: false, error: 'ID chanm nan manke.' };
+
+  const { error } = await supabase
+    .from('rooms')
+    .update({
+      status: 'cancelled',
+      winner_id: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', roomId)
+    .eq('stake', 0)
+    .eq('is_public', false)
+    .eq('status', 'waiting');
+
+  if (error) {
+    console.error('[Tizè cancelFreeSupabaseRoom] Erè:', error);
+    return {
+      ok: false,
+      error: error.message || 'Nou pa rive fèmen chanm gratis la.',
+    };
+  }
+
+  return { ok: true };
+}
+
+export async function finishFreeSupabaseRoom(
+  roomId: string,
+  winnerId: string | null,
+  winnerUsername: string | null
+): Promise<{
+  ok: boolean;
+  alreadyFinished?: boolean;
+  winnerId?: string | null;
+  winnerUsername?: string | null;
+  finishedAt?: string | null;
+  error?: string;
+}> {
+  if (!supabase) return { ok: false, error: SUPABASE_MISSING_CONFIG_MSG };
+  if (!roomId) return { ok: false, error: 'ID chanm nan manke.' };
+
+  const cleanWinnerId =
+    winnerId && winnerId.trim().length > 0 ? winnerId.trim() : null;
+  const cleanWinnerUsername =
+    winnerUsername && winnerUsername.trim().length > 0
+      ? winnerUsername.trim()
+      : null;
+  const nowIso = new Date().toISOString();
+
+  const { data, error } = await supabase
+    .from('rooms')
+    .update({
+      status: 'finished',
+      winner_id: cleanWinnerId,
+      winner_username: cleanWinnerUsername,
+      pot: 0,
+      fee: 0,
+      winner_payout: 0,
+      payout: 0,
+      finished_at: nowIso,
+      updated_at: nowIso,
+    })
+    .eq('id', roomId)
+    .eq('stake', 0)
+    .eq('is_public', false)
+    .eq('status', 'playing')
+    .select('id, status, winner_id, winner_username, finished_at')
+    .maybeSingle();
+
+  if (error) {
+    console.error('[Tizè finishFreeSupabaseRoom] Erè:', error);
+    return {
+      ok: false,
+      error: error.message || 'Nou pa rive fèmen pati gratis la.',
+    };
+  }
+
+  if (!data) {
+    return {
+      ok: true,
+      alreadyFinished: true,
+      winnerId: cleanWinnerId,
+      winnerUsername: cleanWinnerUsername,
+      finishedAt: nowIso,
+    };
+  }
+
+  return {
+    ok: true,
+    alreadyFinished: false,
+    winnerId: data.winner_id ? String(data.winner_id) : cleanWinnerId,
+    winnerUsername: data.winner_username
+      ? String(data.winner_username)
+      : cleanWinnerUsername,
+    finishedAt: data.finished_at ? String(data.finished_at) : nowIso,
+  };
+}
+
+export function forfeitFreeSupabaseRoomKeepalive(
+  roomId: string,
+  winnerId: string | null,
+  winnerUsername: string | null,
+  accessToken: string | null
+): void {
+  if (!roomId || !accessToken || !supabaseUrl || !supabaseAnonKey) return;
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return;
+
+  const nowIso = new Date().toISOString();
+  try {
+    const endpoint = `${supabaseUrl.replace(
+      /\/$/,
+      ''
+    )}/rest/v1/rooms?id=eq.${encodeURIComponent(
+      roomId
+    )}&stake=eq.0&is_public=eq.false&status=eq.playing`;
+    void fetch(endpoint, {
+      method: 'PATCH',
+      keepalive: true,
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: supabaseAnonKey,
+        Authorization: `Bearer ${accessToken}`,
+        Prefer: 'return=minimal',
+      },
+      body: JSON.stringify({
+        status: 'finished',
+        winner_id: winnerId,
+        winner_username: winnerUsername,
+        pot: 0,
+        fee: 0,
+        winner_payout: 0,
+        payout: 0,
+        finished_at: nowIso,
+        updated_at: nowIso,
+      }),
     }).catch(() => {
       // Ignore network abort during page teardown
     });

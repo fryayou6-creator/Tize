@@ -99,7 +99,9 @@ export default function HistoryModal({
                   >
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-white">
-                        {getModeLabel(item.mode, item.difficulty)}
+                        {item.mode === 'bet_online' && item.stake === 0
+                          ? 'Pati Prive Gratis (0 HTG)'
+                          : getModeLabel(item.mode, item.difficulty)}
                         {item.roomCode ? ` · ${item.roomCode}` : ''}
                       </p>
                       <p className="mt-0.5 text-xs text-[#a1a1aa]">
@@ -133,7 +135,9 @@ export default function HistoryModal({
                           </p>
                         </>
                       ) : (
-                        <span className="text-xs text-[#a1a1aa]">Gratis</span>
+                        <span className="text-xs font-medium text-[#a1a1aa]">
+                          Gratis (0 HTG)
+                        </span>
                       )}
                     </div>
                   </div>

@@ -24,6 +24,7 @@ interface MainMenuProps {
   history: MatchHistoryItem[];
   onStartLocalFree: () => void;
   onStartBotFree: (difficulty: BotDifficulty) => void;
+  onOpenFreePrivateOnline: () => void;
   onOpenBetOnline: () => void;
   onOpenPublicChallenge: () => void;
   onOpenWallet: (tab: 'deposit' | 'withdraw') => void;
@@ -94,6 +95,7 @@ export default function MainMenu({
   history,
   onStartLocalFree,
   onStartBotFree,
+  onOpenFreePrivateOnline,
   onOpenBetOnline,
   onOpenPublicChallenge,
   onOpenWallet,
@@ -189,6 +191,28 @@ export default function MainMenu({
               </div>
               <span className="text-xs font-semibold text-[#e50914] group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
                 Kòmanse
+              </span>
+            </button>
+
+            {/* Free Private Online Room (Friends by code — 0 HTG) */}
+            <button
+              type="button"
+              onClick={onOpenFreePrivateOnline}
+              className="group w-full flex items-center justify-between gap-4 rounded-xl bg-[#0b0b0d] hover:bg-[#191920] border border-white/[0.08] hover:border-white/20 p-4 text-left transition active:scale-[0.99]"
+            >
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-[#141418] border border-white/10 text-white">
+                  <Globe className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-white">Pati Prive Gratis</h3>
+                  <p className="mt-0.5 text-sm text-[#a1a1aa] leading-snug">
+                    Jwe enliy ak zanmi pa kòd (0 HTG, san miz ni balans ki chanje).
+                  </p>
+                </div>
+              </div>
+              <span className="text-xs font-semibold text-[#e50914] group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
+                0 HTG
               </span>
             </button>
 

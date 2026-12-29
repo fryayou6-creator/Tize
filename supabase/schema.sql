@@ -111,13 +111,19 @@ alter table public.rooms
   add constraint rooms_status_check
   check (status in ('waiting', 'pending_host', 'playing', 'finished', 'cancelled', 'expired'));
 
+-- Pèmèt stake = 0 SÈLMAN pou Pati Prive Gratis (is_public = false); Defi Piblik rete >= 250 HTG
+alter table public.rooms drop constraint if exists rooms_stake_check;
+alter table public.rooms
+  add constraint rooms_stake_check
+  check ((coalesce(is_public, false) = false and stake = 0) or stake >= 250);
+
 -- Ranpli pot/frè/peman/winner_username/finished_at pou ansyen chanm ki pa t gen kolòn sa yo
 update public.rooms
 set pot = case when pot > 0 then pot else stake * 2 end,
     fee = case when fee > 0 then fee else round((stake * 2) * 0.10) end,
     winner_payout = case when winner_payout > 0 then winner_payout else (stake * 2) - round((stake * 2) * 0.10) end,
     payout = case when payout > 0 then payout else (stake * 2) - round((stake * 2) * 0.10) end
-where pot = 0 or winner_payout = 0 or payout = 0;
+where stake > 0 and (pot = 0 or winner_payout = 0 or payout = 0);
 
 update public.rooms
 set winner_username = coalesce(
@@ -142,7 +148,7 @@ create policy "Tout jwè otantifye ka li chanm yo"
 drop policy if exists "Jwè ka kreye chanm" on public.rooms;
 create policy "Jwè ka kreye chanm"
   on public.rooms for insert
-  with check (auth.uid() = host_id and stake >= 250);
+  with check (auth.uid() = host_id and ((coalesce(is_public, false) = false and stake = 0) or stake >= 250));
 
 drop policy if exists "Jwè nan chanm ka mete l ajou" on public.rooms;
 create policy "Jwè nan chanm ka mete l ajou"
@@ -235,8 +241,12 @@ begin
     raise exception 'Ou dwe konekte anvan ou kreye yon chanm.';
   end if;
 
-  if p_stake is null or p_stake < 250 then
-    raise exception 'Miz minimòm nan se 250 HTG.';
+  if v_is_public and (p_stake is null or p_stake < 250) then
+    raise exception 'Miz minimòm nan pou Defi Piblik se 250 HTG.';
+  end if;
+
+  if not v_is_public and (p_stake is null or (p_stake <> 0 and p_stake < 250)) then
+    raise exception 'Miz minimòm nan se 250 HTG (oswa 0 HTG pou Pati Prive Gratis).';
   end if;
 
   v_code := upper(regexp_replace(trim(coalesce(p_code, '')), '\s+', '', 'g'));
@@ -268,18 +278,26 @@ begin
     raise exception 'Ou deja gen yon defi aktif. Anile li anvan ou kreye yon lòt.';
   end if;
 
-  if v_profile.balance < p_stake then
-    raise exception 'Ou pa gen ase kòb nan balans ou (% HTG) pou miz sa a.', v_profile.balance;
+  if p_stake > 0 then
+    if v_profile.balance < p_stake then
+      raise exception 'Ou pa gen ase kòb nan balans ou (% HTG) pou miz sa a.', v_profile.balance;
+    end if;
+
+    v_pot := p_stake * 2;
+    v_fee := round(v_pot * 0.10);
+    v_payout := v_pot - v_fee;
+
+    update public.profiles
+    set balance = balance - p_stake
+    where id = v_uid
+    returning balance into v_new_balance;
+  else
+    -- Pati Prive Gratis (0 HTG): pa dedwi okenn balans HTG
+    v_pot := 0;
+    v_fee := 0;
+    v_payout := 0;
+    v_new_balance := v_profile.balance;
   end if;
-
-  v_pot := p_stake * 2;
-  v_fee := round(v_pot * 0.10);
-  v_payout := v_pot - v_fee;
-
-  update public.profiles
-  set balance = balance - p_stake
-  where id = v_uid
-  returning balance into v_new_balance;
 
   insert into public.rooms (
     code,
