@@ -1,4 +1,4 @@
-export type BasketDifficulty = 'easy' | 'medium' | 'hard';
+export type BasketDifficulty = 'easy' | 'medium' | 'hard' | 'legend';
 
 export type BasketMatchResult = 'win' | 'loss' | 'draw';
 
@@ -12,7 +12,15 @@ export interface BasketMatchHistoryItem {
   wentToSuddenDeath: boolean;
   twoPointersMade: number;
   threePointersMade: number;
+  isBetMatch?: boolean;
+  betAmount?: number;
+  payout?: number;
+  netChange?: number;
+  forfeited?: boolean;
 }
+
+export const BASKET_MIN_BET = 250;
+export const BASKET_PRESET_BETS = [250, 500, 1000, 2500] as const;
 
 export function formatBasketDifficulty(diff: BasketDifficulty): string {
   switch (diff) {
@@ -22,6 +30,8 @@ export function formatBasketDifficulty(diff: BasketDifficulty): string {
       return 'Mwayen';
     case 'hard':
       return 'Difisil';
+    case 'legend':
+      return 'Lejand';
   }
 }
 
@@ -74,6 +84,16 @@ export const BASKET_DIFFICULTIES: Record<BasketDifficulty, BasketDifficultyConfi
     botPowerError: 0.052,
     botThreePtChance: 0.5,
     botStealRange: 40,
+  },
+  legend: {
+    label: 'Lejand',
+    description: 'Advèsè Mòd Pari: trè rapid, blokaj fò, tir 3 pts prèske pafè.',
+    botSpeed: 244,
+    botJumpChance: 0.94,
+    botReactionSec: 0.075,
+    botPowerError: 0.028,
+    botThreePtChance: 0.58,
+    botStealRange: 44,
   },
 };
 

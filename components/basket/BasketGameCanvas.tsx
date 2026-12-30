@@ -6,7 +6,9 @@ import {
   ArrowRight,
   ArrowUp,
   CircleDot,
+  Crown,
   Home,
+  Loader2,
   RotateCcw,
 } from 'lucide-react';
 import {
@@ -20,6 +22,8 @@ import {
   formatBasketDifficulty,
 } from '@/lib/basket';
 
+import { formatHTG } from '@/lib/types';
+
 export interface BasketFinishedSummary {
   difficulty: BasketDifficulty;
   myScore: number;
@@ -30,11 +34,27 @@ export interface BasketFinishedSummary {
   threePointersMade: number;
 }
 
+export interface BasketForfeitInfo {
+  reason: string;
+}
+
+export interface BasketSettleInfo {
+  payout: number;
+  error?: string;
+}
+
 interface BasketGameCanvasProps {
   difficulty: BasketDifficulty;
   isActiveTab: boolean;
+  isBetMatch?: boolean;
+  betAmount?: number;
+  isSettling?: boolean;
+  settleInfo?: BasketSettleInfo | null;
+  forfeitInfo?: BasketForfeitInfo | null;
   onExitToLobby: () => void;
+  onForfeitExit?: () => void;
   onMatchFinished: (summary: BasketFinishedSummary) => void;
+  onScoreSnapshot?: (myScore: number, botScore: number, wentToSuddenDeath: boolean) => void;
 }
 
 interface Actor {
@@ -264,8 +284,15 @@ function playBeep(
 export default function BasketGameCanvas({
   difficulty,
   isActiveTab,
+  isBetMatch = false,
+  betAmount = 0,
+  isSettling = false,
+  settleInfo = null,
+  forfeitInfo = null,
   onExitToLobby,
+  onForfeitExit,
   onMatchFinished,
+  onScoreSnapshot,
 }: BasketGameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const simRef = useRef<GameSim>(createInitialSim());
@@ -278,6 +305,7 @@ export default function BasketGameCanvas({
     shootActionTap: false, // steal attempt when not holding ball
   });
   const onMatchFinishedRef = useRef(onMatchFinished);
+  const onScoreSnapshotRef = useRef(onScoreSnapshot);
   const reportedMatchRef = useRef(false);
 
   const [matchSeed, setMatchSeed] = useState(0);
@@ -291,6 +319,12 @@ export default function BasketGameCanvas({
     isCharging: false,
   });
   const [finished, setFinished] = useState<BasketFinishedSummary | null>(null);
+  const isLegend = difficulty === 'legend' || isBetMatch;
+  const isMatchOver = finished !== null || forfeitInfo !== null;
+
+  useEffect(() => {
+    onScoreSnapshotRef.current = onScoreSnapshot;
+  }, [onScoreSnapshot]);
 
   useEffect(() => {
     onMatchFinishedRef.current = onMatchFinished;
@@ -368,9 +402,9 @@ export default function BasketGameCanvas({
     };
   }, [isActiveTab]);
 
-  // Main Canvas 2D loop — strictly cancelled on unmount, tab leave, or match end
+  // Main Canvas 2D loop — strictly cancelled on unmount, tab leave, match end, or forfeit
   useEffect(() => {
-    if (!isActiveTab || finished !== null) return;
+    if (!isActiveTab || isMatchOver) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -711,7 +745,14 @@ export default function BasketGameCanvas({
           if (
             b.stealCooldown <= 0 &&
             Math.hypot(b.x - p.x, b.y - p.y) < cfg.botStealRange &&
-            Math.random() < (difficulty === 'hard' ? 0.3 : difficulty === 'medium' ? 0.14 : 0.05)
+            Math.random() <
+              (difficulty === 'legend'
+                ? 0.38
+                : difficulty === 'hard'
+                ? 0.3
+                : difficulty === 'medium'
+                ? 0.14
+                : 0.05)
           ) {
             b.stealCooldown = 1.05;
             b.shootAnim = 0.2;
@@ -1077,12 +1118,13 @@ export default function BasketGameCanvas({
       isPlayer: boolean,
       hasBall: boolean
     ) => {
-      const jerseyMain = isPlayer ? '#f97316' : '#2563eb';
-      const jerseyShade = isPlayer ? '#c2410c' : '#1d4ed8';
-      const shortsColor = isPlayer ? '#1c1917' : '#0f172a';
-      const accent = isPlayer ? '#fde047' : '#67e8f9';
-      const skin = isPlayer ? '#c98856' : '#a8b3c2';
-      const skinShade = isPlayer ? '#a56739' : '#7c8a9e';
+      const botIsLegend = !isPlayer && difficulty === 'legend';
+      const jerseyMain = isPlayer ? '#f97316' : botIsLegend ? '#991b1b' : '#2563eb';
+      const jerseyShade = isPlayer ? '#c2410c' : botIsLegend ? '#7f1d1d' : '#1d4ed8';
+      const shortsColor = isPlayer ? '#1c1917' : botIsLegend ? '#18181b' : '#0f172a';
+      const accent = isPlayer ? '#fde047' : botIsLegend ? '#fbbf24' : '#67e8f9';
+      const skin = isPlayer ? '#c98856' : botIsLegend ? '#94a3b8' : '#a8b3c2';
+      const skinShade = isPlayer ? '#a56739' : botIsLegend ? '#64748b' : '#7c8a9e';
       const ink = '#18181b';
 
       // Soft floor shadow
@@ -1233,13 +1275,31 @@ export default function BasketGameCanvas({
       ctx.stroke();
 
       // Athletic headband
-      ctx.fillStyle = isPlayer ? '#f97316' : '#38bdf8';
+      ctx.fillStyle = isPlayer ? '#f97316' : difficulty === 'legend' ? '#fbbf24' : '#38bdf8';
       ctx.strokeStyle = ink;
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.roundRect(headX - 13, headY - 7.5, 26, 5, 2.5);
       ctx.fill();
       ctx.stroke();
+
+      // Tiny golden crown on Legend Bot
+      if (!isPlayer && difficulty === 'legend') {
+        ctx.fillStyle = '#fbbf24';
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(headX - 8, headY - 12);
+        ctx.lineTo(headX - 9, headY - 21);
+        ctx.lineTo(headX - 3, headY - 16);
+        ctx.lineTo(headX, headY - 23);
+        ctx.lineTo(headX + 3, headY - 16);
+        ctx.lineTo(headX + 9, headY - 21);
+        ctx.lineTo(headX + 8, headY - 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
 
       // Expressive cartoon eyes facing direction
       const eyeBaseX = headX + actor.facing * 4.5;
@@ -1261,12 +1321,12 @@ export default function BasketGameCanvas({
         ctx.arc(eyeBaseX + actor.facing * 0.8, headY + 6.5, 3.8, 0.15, Math.PI - 0.15);
         ctx.stroke();
       } else {
-        // Cool Bot glowing visor eyes
+        // Cool Bot glowing visor eyes (gold/red for Legend, cyan for standard)
         ctx.fillStyle = '#0f172a';
         ctx.beginPath();
         ctx.roundRect(eyeBaseX - 5, headY - 1.5, 11, 5.2, 2);
         ctx.fill();
-        ctx.fillStyle = '#38bdf8';
+        ctx.fillStyle = difficulty === 'legend' ? '#fbbf24' : '#38bdf8';
         ctx.fillRect(eyeBaseX - 3.5, headY + 0.1, 3.2, 2.2);
         ctx.fillRect(eyeBaseX + 1.2, headY + 0.1, 3.2, 2.2);
       }
@@ -1752,6 +1812,7 @@ export default function BasketGameCanvas({
       if (hudTimer >= 0.08 && !simRef.current.ended) {
         hudTimer = 0;
         const s = simRef.current;
+        onScoreSnapshotRef.current?.(s.myScore, s.botScore, s.suddenDeath);
         setHud({
           myScore: s.myScore,
           botScore: s.botScore,
@@ -1774,7 +1835,7 @@ export default function BasketGameCanvas({
       cancelled = true;
       window.cancelAnimationFrame(rafId);
     };
-  }, [difficulty, isActiveTab, finished, matchSeed]);
+  }, [difficulty, isActiveTab, isMatchOver, matchSeed]);
 
   const setDirInput = (dir: 'left' | 'right', active: boolean) => {
     inputsRef.current[dir] = active;
@@ -1796,6 +1857,14 @@ export default function BasketGameCanvas({
     }
   };
 
+  const handleHeaderExit = () => {
+    if (isBetMatch && !isMatchOver && onForfeitExit) {
+      onForfeitExit();
+      return;
+    }
+    onExitToLobby();
+  };
+
   return (
     <div className="flex-1 flex flex-col bg-[#0b0b0d] overflow-hidden select-none">
       {/* Compact Scoreboard Header */}
@@ -1803,22 +1872,32 @@ export default function BasketGameCanvas({
         <div className="mx-auto max-w-md flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={onExitToLobby}
-            aria-label="Retounen nan Meni Basket"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#0b0b0d] text-[#a1a1aa] hover:text-white hover:bg-white/10 transition"
+            onClick={handleHeaderExit}
+            title={isBetMatch && !isMatchOver ? 'Kite match la (miz la ap pèdi)' : 'Meni Prensipal'}
+            aria-label={isBetMatch && !isMatchOver ? 'Kite match la' : 'Retounen nan Meni Basket'}
+            className={`flex h-10 shrink-0 items-center justify-center rounded-xl border text-xs font-bold transition ${
+              isBetMatch && !isMatchOver
+                ? 'px-2.5 gap-1 border-[#e50914]/40 bg-[#e50914]/10 text-[#ff6b72] hover:bg-[#e50914]/20'
+                : 'w-10 border-white/10 bg-[#0b0b0d] text-[#a1a1aa] hover:text-white hover:bg-white/10'
+            }`}
           >
-            <Home className="h-4 w-4" />
+            <Home className="h-4 w-4 shrink-0" />
+            {isBetMatch && !isMatchOver && <span className="hidden sm:inline">Kite</span>}
           </button>
 
           <div className="flex items-center gap-3 sm:gap-5">
-            <div className="text-center min-w-[50px]">
+            <div className="text-center min-w-[46px]">
               <p className="text-[11px] font-semibold text-orange-400">Ou</p>
               <p className="font-mono tabular-nums text-2xl font-black leading-none text-white">
                 {hud.myScore}
               </p>
             </div>
 
-            <div className="text-center px-3 py-1 rounded-lg bg-[#0b0b0d] border border-white/[0.08]">
+            <div
+              className={`text-center px-3 py-1 rounded-lg bg-[#0b0b0d] border ${
+                isLegend ? 'border-amber-500/45' : 'border-white/[0.08]'
+              }`}
+            >
               <p
                 className={`font-mono tabular-nums text-lg font-black leading-none ${
                   hud.timeLow ? 'text-amber-400' : 'text-white'
@@ -1826,33 +1905,58 @@ export default function BasketGameCanvas({
               >
                 {hud.clockLabel}
               </p>
-              <p className="mt-0.5 text-[10px] font-medium text-[#a1a1aa] whitespace-nowrap">
-                {hud.suddenDeath ? 'Sudden Death' : formatBasketDifficulty(difficulty)}
+              <p
+                className={`mt-0.5 text-[10px] font-bold whitespace-nowrap flex items-center justify-center gap-1 ${
+                  isLegend ? 'text-amber-400' : 'text-[#a1a1aa]'
+                }`}
+              >
+                {isLegend && <Crown className="h-2.5 w-2.5 shrink-0" />}
+                <span>
+                  {hud.suddenDeath
+                    ? 'Sudden Death'
+                    : isLegend
+                    ? `LEJAND · ${formatHTG(betAmount)}`
+                    : formatBasketDifficulty(difficulty)}
+                </span>
               </p>
             </div>
 
-            <div className="text-center min-w-[50px]">
-              <p className="text-[11px] font-semibold text-sky-400">Bot</p>
+            <div className="text-center min-w-[46px]">
+              <p
+                className={`text-[11px] font-semibold ${
+                  isLegend ? 'text-amber-400' : 'text-sky-400'
+                }`}
+              >
+                {isLegend ? 'Lejand' : 'Bot'}
+              </p>
               <p className="font-mono tabular-nums text-2xl font-black leading-none text-white">
                 {hud.botScore}
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleRematch}
-            aria-label="Rekòmanse match la"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#0b0b0d] text-[#a1a1aa] hover:text-orange-400 hover:bg-white/10 transition"
-          >
-            <RotateCcw className="h-4 w-4" />
-          </button>
+          {!isBetMatch ? (
+            <button
+              type="button"
+              onClick={handleRematch}
+              aria-label="Rekòmanse match la"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#0b0b0d] text-[#a1a1aa] hover:text-orange-400 hover:bg-white/10 transition"
+            >
+              <RotateCcw className="h-4 w-4" />
+            </button>
+          ) : (
+            <div className="w-10 shrink-0" aria-hidden="true" />
+          )}
         </div>
       </div>
 
       {/* Portrait Canvas Viewport */}
       <div className="relative flex-1 min-h-0 flex items-center justify-center px-2 pt-2">
-        <div className="relative h-full max-h-full aspect-[420/540] max-w-full rounded-2xl overflow-hidden border border-orange-500/30 bg-[#0ea5e9] shadow-2xl">
+        <div
+          className={`relative h-full max-h-full aspect-[420/540] max-w-full rounded-2xl overflow-hidden border bg-[#0ea5e9] shadow-2xl ${
+            isLegend ? 'border-amber-400/60' : 'border-orange-500/30'
+          }`}
+        >
           <canvas
             ref={canvasRef}
             className="w-full h-full block"
@@ -1860,25 +1964,74 @@ export default function BasketGameCanvas({
           />
 
           {/* Compact hint below top edge when holding ball */}
-          {!finished && hud.possession === 'player' && !hud.isCharging && (
+          {!isMatchOver && hud.possession === 'player' && !hud.isCharging && (
             <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded-lg bg-[#0f172a]/75 px-2.5 py-1 text-[10px] font-bold text-white whitespace-nowrap backdrop-blur-sm">
               Kenbe &laquo;Tire&raquo; epi lage nan zòn vèt la
             </div>
           )}
 
-          {/* End-of-match Overlay (NO "Nouvo Pari"!) */}
-          {finished && (
+          {/* Forfeit Overlay (Bet Mode Only — instant loss, no refund) */}
+          {forfeitInfo && (
+            <div className="absolute inset-0 bg-black/82 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="w-full max-w-[304px] rounded-2xl bg-[#141418] border border-[#e50914]/45 p-5 text-center shadow-2xl">
+                <p className="text-xs font-bold text-amber-400 flex items-center justify-center gap-1">
+                  <Crown className="h-3.5 w-3.5" />
+                  <span>Pari Basket · Bot Lejand</span>
+                </p>
+                <h2 className="mt-1 font-display text-2xl font-bold text-white">
+                  Pèdi pa Abandòn
+                </h2>
+                <p className="mt-2 text-xs text-[#d4d4d8] leading-relaxed">
+                  {forfeitInfo.reason}
+                </p>
+
+                <div className="my-4 py-3 px-4 rounded-xl bg-[#0b0b0d] border border-[#e50914]/25">
+                  <p className="text-[11px] text-[#a1a1aa]">Miz pèdi</p>
+                  <p className="font-mono tabular-nums text-2xl font-black text-[#ff5c63]">
+                    −{formatHTG(betAmount)}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onExitToLobby}
+                  className="w-full h-12 rounded-xl bg-orange-500 hover:bg-orange-400 text-[#0b0b0d] text-sm font-bold transition flex items-center justify-center gap-2"
+                >
+                  <Home className="h-4 w-4" />
+                  <span>Meni Prensipal</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* End-of-match Overlay (NO "Nouvo Pari" anywhere!) */}
+          {finished && !forfeitInfo && (
             <div className="absolute inset-0 bg-black/78 backdrop-blur-sm flex items-center justify-center p-4">
-              <div className="w-full max-w-[300px] rounded-2xl bg-[#141418] border border-orange-500/35 p-5 text-center shadow-2xl">
-                <p className="text-xs font-semibold text-orange-400">
-                  Basket 1v1 · {formatBasketDifficulty(finished.difficulty)}
-                  {finished.wentToSuddenDeath ? ' · Sudden Death' : ''}
+              <div
+                className={`w-full max-w-[304px] rounded-2xl bg-[#141418] border p-5 text-center shadow-2xl ${
+                  isLegend ? 'border-amber-400/50' : 'border-orange-500/35'
+                }`}
+              >
+                <p
+                  className={`text-xs font-semibold flex items-center justify-center gap-1 ${
+                    isLegend ? 'text-amber-400' : 'text-orange-400'
+                  }`}
+                >
+                  {isLegend && <Crown className="h-3.5 w-3.5" />}
+                  <span>
+                    {isBetMatch
+                      ? 'Pari Basket · Lejand'
+                      : `Basket 1v1 · ${formatBasketDifficulty(finished.difficulty)}`}
+                    {finished.wentToSuddenDeath ? ' · Sudden Death' : ''}
+                  </span>
                 </p>
                 <h2 className="mt-1 font-display text-2xl font-bold text-white">
                   {finished.result === 'win'
                     ? 'Ou Genyen!'
                     : finished.result === 'loss'
-                    ? 'Bot la Genyen'
+                    ? isLegend
+                      ? 'Lejand lan Genyen'
+                      : 'Bot la Genyen'
                     : 'Egalite!'}
                 </h2>
 
@@ -1891,12 +2044,52 @@ export default function BasketGameCanvas({
                   </div>
                   <span className="text-[#52525b] font-bold">−</span>
                   <div>
-                    <p className="text-xs text-sky-400 font-medium">Bot</p>
+                    <p
+                      className={`text-xs font-medium ${
+                        isLegend ? 'text-amber-400' : 'text-sky-400'
+                      }`}
+                    >
+                      {isLegend ? 'Lejand' : 'Bot'}
+                    </p>
                     <p className="font-mono tabular-nums text-3xl font-black text-white">
                       {finished.botScore}
                     </p>
                   </div>
                 </div>
+
+                {isBetMatch && (
+                  <div className="mb-4 py-2.5 px-3 rounded-xl bg-[#0b0b0d] border border-white/[0.08]">
+                    {isSettling ? (
+                      <p className="text-xs text-amber-300 flex items-center justify-center gap-1.5">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>N ap mete balans ou ajou...</span>
+                      </p>
+                    ) : settleInfo?.error ? (
+                      <p className="text-xs text-[#ff6b72]">{settleInfo.error}</p>
+                    ) : finished.result === 'win' ? (
+                      <>
+                        <p className="text-[11px] text-[#a1a1aa]">Peman 2× kredite (0% frè)</p>
+                        <p className="font-mono tabular-nums text-xl font-black text-emerald-400">
+                          +{formatHTG(betAmount * 2)}
+                        </p>
+                      </>
+                    ) : finished.result === 'draw' ? (
+                      <>
+                        <p className="text-[11px] text-[#a1a1aa]">Egalite — miz ranbouse</p>
+                        <p className="font-mono tabular-nums text-lg font-bold text-amber-400">
+                          {formatHTG(betAmount)}
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-[11px] text-[#a1a1aa]">Miz pèdi</p>
+                        <p className="font-mono tabular-nums text-xl font-black text-[#ff5c63]">
+                          −{formatHTG(betAmount)}
+                        </p>
+                      </>
+                    )}
+                  </div>
+                )}
 
                 <p className="text-xs text-[#a1a1aa] mb-5">
                   Panyen 2 pts: <strong className="text-white font-mono">{finished.twoPointersMade}</strong>
@@ -1905,18 +2098,24 @@ export default function BasketGameCanvas({
                 </p>
 
                 <div className="space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={handleRematch}
-                    className="w-full h-12 rounded-xl bg-orange-500 hover:bg-orange-400 text-[#0b0b0d] text-sm font-bold transition flex items-center justify-center gap-2"
-                  >
-                    <RotateCcw className="h-4 w-4" />
-                    <span>Rejwe kont Bot</span>
-                  </button>
+                  {!isBetMatch && (
+                    <button
+                      type="button"
+                      onClick={handleRematch}
+                      className="w-full h-12 rounded-xl bg-orange-500 hover:bg-orange-400 text-[#0b0b0d] text-sm font-bold transition flex items-center justify-center gap-2"
+                    >
+                      <RotateCcw className="h-4 w-4" />
+                      <span>Rejwe kont Bot</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={onExitToLobby}
-                    className="w-full h-11 rounded-xl border border-white/15 bg-white/[0.05] hover:bg-white/[0.1] text-white text-sm font-semibold transition flex items-center justify-center gap-2"
+                    className={`w-full h-12 rounded-xl text-sm font-bold transition flex items-center justify-center gap-2 ${
+                      isBetMatch
+                        ? 'bg-orange-500 hover:bg-orange-400 text-[#0b0b0d]'
+                        : 'h-11 border border-white/15 bg-white/[0.05] hover:bg-white/[0.1] text-white font-semibold'
+                    }`}
                   >
                     <Home className="h-4 w-4" />
                     <span>Meni Prensipal</span>

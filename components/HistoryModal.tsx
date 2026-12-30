@@ -232,15 +232,22 @@ export default function HistoryModal({
                     >
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-white">
-                          Basket 1v1 · {formatBasketDifficulty(item.difficulty)}
+                          {item.isBetMatch ? 'Pari Basket · Lejand' : `Basket 1v1 · ${formatBasketDifficulty(item.difficulty)}`}
                           {item.wentToSuddenDeath ? ' · Sudden Death' : ''}
+                          {item.forfeited ? ' · Abandòn' : ''}
                         </p>
                         <p className="mt-0.5 text-xs text-[#a1a1aa]">
                           <span className={`font-semibold ${resultClass}`}>
                             {resultLabel}
                           </span>{' '}
-                          · 2pt: <span className="font-mono text-white">{item.twoPointersMade}</span> ·
-                          3pt: <span className="font-mono text-amber-400">{item.threePointersMade}</span> ·{' '}
+                          · Skò <span className="font-mono text-white">{item.myScore}−{item.botScore}</span>
+                          {!item.forfeited && (
+                            <>
+                              {' '}· 2pt: <span className="font-mono text-white">{item.twoPointersMade}</span> ·
+                              3pt: <span className="font-mono text-amber-400">{item.threePointersMade}</span>
+                            </>
+                          )}{' '}
+                          ·{' '}
                           {new Date(item.date).toLocaleDateString('fr-HT', {
                             day: '2-digit',
                             month: 'short',
@@ -251,10 +258,32 @@ export default function HistoryModal({
                       </div>
 
                       <div className="text-right shrink-0">
-                        <p className="font-mono tabular-nums text-sm font-bold text-white">
-                          {item.myScore} − {item.botScore}
-                        </p>
-                        <p className="text-xs text-amber-400/90">Kont Bot</p>
+                        {item.isBetMatch && typeof item.betAmount === 'number' ? (
+                          <>
+                            <p
+                              className={`font-mono tabular-nums text-sm font-bold ${
+                                (item.netChange ?? 0) > 0
+                                  ? 'text-emerald-400'
+                                  : (item.netChange ?? 0) < 0
+                                  ? 'text-[#e50914]'
+                                  : 'text-amber-400'
+                              }`}
+                            >
+                              {(item.netChange ?? 0) > 0 ? '+' : ''}
+                              {formatHTG(item.netChange ?? 0)}
+                            </p>
+                            <p className="text-xs text-[#a1a1aa] font-mono tabular-nums">
+                              Miz {formatHTG(item.betAmount)}
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <p className="font-mono tabular-nums text-sm font-bold text-white">
+                              {item.myScore} − {item.botScore}
+                            </p>
+                            <p className="text-xs text-amber-400/90">Gratis</p>
+                          </>
+                        )}
                       </div>
                     </div>
                   );

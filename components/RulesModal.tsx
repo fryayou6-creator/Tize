@@ -110,14 +110,23 @@ export default function RulesModal({
               </div>
 
               <div className="space-y-2 pt-3 border-t border-white/[0.08]">
-                <h3 className="text-base font-bold text-white">4. Mòd Lokal &amp; 3 Nivo Bot</h3>
-                <p>
-                  Basket 1v1 disponib kont Bot sèlman nan 3 nivo:{' '}
-                  <strong className="text-white">Fasil</strong>,{' '}
-                  <strong className="text-white">Mwayen</strong> ak{' '}
-                  <strong className="text-white">Difisil</strong>. Pa gen pari HTG ni multijwè
-                  anliy poko.
-                </p>
+                <h3 className="text-base font-bold text-white">4. Mòd Gratis &amp; Mòd Pari «Lejand»</h3>
+                <ul className="list-disc pl-5 space-y-1.5">
+                  <li>
+                    <strong className="text-white">Mòd Gratis kont Bot:</strong> Lanse dirèkteman sou
+                    nivo <strong className="text-white">Mwayen</strong> san okenn miz HTG.
+                  </li>
+                  <li>
+                    <strong className="text-amber-400">Mòd Pari kont Bot Lejand:</strong> Miz minimòm
+                    se <strong className="text-white">250 HTG</strong>. Si ou genyen, ou touche
+                    egzakteman <strong className="text-emerald-400">2× miz ou</strong> (0% frè).
+                  </li>
+                  <li>
+                    <strong className="text-white">Abandòn otomatik:</strong> Si ou kite paj la,
+                    fèmen onglet la, oswa klike Kite pandan yon match Pari, li pèdi otomatikman epi
+                    miz la pa retounen.
+                  </li>
+                </ul>
               </div>
             </>
           ) : isDomino ? (

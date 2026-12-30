@@ -2642,8 +2642,18 @@ export default function TizeApp() {
           {activeGameTab === 'basket' ? (
             <BasketWorkspace
               isActiveTab={activeGameTab === 'basket'}
+              isSignedIn={Boolean(profile)}
+              balance={displayBalance}
               basketHistory={basketHistory}
               onRecordBasketHistory={handleRecordBasketHistory}
+              onBalanceUpdate={(nextBal) => {
+                setProfile((prev) => (prev ? { ...prev, balance: nextBal } : prev));
+              }}
+              onOpenAuth={() => setShowAuth(true)}
+              onOpenWallet={(tab) => {
+                if (!requireAuth('Konekte oswa kreye yon kont pou fè depo oswa retrè.')) return;
+                setWalletModalTab(tab);
+              }}
               onOpenHistory={() => setShowHistory(true)}
               onOpenRules={() => setShowRules(true)}
               onMatchActiveChange={setBasketMatchOpen}
