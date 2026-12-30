@@ -317,7 +317,7 @@ export default function MainMenu({
               </span>
             </button>
 
-            {/* NEW: Public Challenge (is_public: true, 5-min expiry, notifies all online users) */}
+            {/* Public Challenge (is_public: true, notifies all online users) */}
             <button
               type="button"
               onClick={onOpenPublicChallenge}
@@ -330,7 +330,7 @@ export default function MainMenu({
                 <div className="min-w-0">
                   <h3 className="text-base font-bold text-white">Defi Piblik</h3>
                   <p className="mt-0.5 text-sm text-[#d4d4d8] leading-snug">
-                    Jwenn yon jwè pou defye an dirèk (5 minit pou yon moun aksepte).
+                    Jwenn yon jwè pou defye an dirèk.
                   </p>
                 </div>
               </div>

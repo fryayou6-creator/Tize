@@ -992,16 +992,6 @@ export async function fetchMyActivePublicChallenge(
     return null;
   }
 
-  // Only hide by expires_at when authoritative server time confirms it is expired
-  if (normalized.expires_at) {
-    const serverOffsetMs = await fetchSupabaseServerTimeOffsetMs();
-    if (
-      serverOffsetMs !== null &&
-      new Date(normalized.expires_at).getTime() <= Date.now() + serverOffsetMs
-    ) {
-      return null;
-    }
-  }
   return normalized;
 }
 
@@ -1025,7 +1015,6 @@ export async function fetchMyActiveRoom(
 
   if (!Array.isArray(data) || data.length === 0) return null;
 
-  const serverOffsetMs = await fetchSupabaseServerTimeOffsetMs();
   for (const raw of data) {
     const normalized = normalizeRoomRow(raw as Record<string, unknown>);
     if (normalized.host_id !== userId) continue;
@@ -1036,12 +1025,6 @@ export async function fetchMyActiveRoom(
     ) {
       continue;
     }
-    const isExpiredPublic =
-      normalized.is_public === true &&
-      Boolean(normalized.expires_at) &&
-      serverOffsetMs !== null &&
-      new Date(normalized.expires_at!).getTime() <= Date.now() + serverOffsetMs;
-    if (isExpiredPublic) continue;
     return normalized;
   }
 
@@ -1061,7 +1044,7 @@ export async function checkPublicRoomAvailabilityById(
 
   const { data, error } = await supabase
     .from('rooms')
-    .select('id, status, expires_at')
+    .select('id, status')
     .eq('id', roomId)
     .single();
 
@@ -1070,20 +1053,11 @@ export async function checkPublicRoomAvailabilityById(
   }
 
   const status = String(data.status || '');
-  const expiresAt = data.expires_at ? String(data.expires_at) : null;
-  let isExpired = false;
-  if (expiresAt) {
-    const serverOffsetMs = await fetchSupabaseServerTimeOffsetMs();
-    if (serverOffsetMs !== null) {
-      isExpired = new Date(expiresAt).getTime() <= Date.now() + serverOffsetMs;
-    }
+  if (status !== 'waiting') {
+    return { available: false, status };
   }
 
-  if (status !== 'waiting' || isExpired) {
-    return { available: false, status, expiresAt };
-  }
-
-  return { available: true, status, expiresAt };
+  return { available: true, status };
 }
 
 export async function fetchSupabaseRoomByCode(

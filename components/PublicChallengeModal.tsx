@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   AlertCircle,
@@ -11,7 +11,6 @@ import {
   Plus,
   Radio,
   RefreshCw,
-  Timer,
   X,
 } from 'lucide-react';
 import { computeBetBreakdown } from '@/lib/gomoku-core';
@@ -40,48 +39,10 @@ interface PublicChallengeModalProps {
   onOpenAuth: () => void;
   onCreatePublicChallenge: (stake: number) => Promise<{ error?: string }>;
   onCancelChallengeById: (roomId: string) => Promise<void>;
-  onExpirePublicChallenge: () => Promise<void>;
   onViewMyActiveChallenge: () => void;
   onAcceptChallenge: (challenge: SupabaseRoom) => Promise<void>;
   onHideFromList: (roomId: string) => void;
   onRefreshChallenges?: () => Promise<void>;
-  serverTimeOffsetMs?: number;
-  hasServerTime?: boolean;
-}
-
-const CHALLENGE_DURATION_MS = 5 * 60 * 1000;
-
-function formatCountdown(totalSeconds: number): string {
-  const safe = Math.max(0, Math.floor(totalSeconds));
-  const mins = Math.floor(safe / 60);
-  const secs = safe % 60;
-  return `${mins}:${secs.toString().padStart(2, '0')}`;
-}
-
-function getChallengeDeadlineMs(
-  expiresAt: string | null | undefined,
-  createdAt: string | null | undefined,
-  fallbackStartMs: number
-): number {
-  if (expiresAt) {
-    const parsed = new Date(expiresAt).getTime();
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  if (createdAt) {
-    const parsed = new Date(createdAt).getTime();
-    if (Number.isFinite(parsed)) return parsed + CHALLENGE_DURATION_MS;
-  }
-  return fallbackStartMs + CHALLENGE_DURATION_MS;
-}
-
-function getSecondsRemaining(
-  expiresAt: string | null | undefined,
-  createdAt: string | null | undefined,
-  nowMs: number,
-  fallbackStartMs: number
-): number {
-  const deadlineMs = getChallengeDeadlineMs(expiresAt, createdAt, fallbackStartMs);
-  return Math.max(0, Math.ceil((deadlineMs - nowMs) / 1000));
 }
 
 export default function PublicChallengeModal({
@@ -99,13 +60,10 @@ export default function PublicChallengeModal({
   onOpenAuth,
   onCreatePublicChallenge,
   onCancelChallengeById,
-  onExpirePublicChallenge,
   onViewMyActiveChallenge,
   onAcceptChallenge,
   onHideFromList,
   onRefreshChallenges,
-  serverTimeOffsetMs = 0,
-  hasServerTime = false,
 }: PublicChallengeModalProps) {
   const [view, setView] = useState<'lobby' | 'waiting'>(
     initialView === 'waiting' && myActiveChallenge?.status === 'waiting'
@@ -119,9 +77,6 @@ export default function PublicChallengeModal({
     String(Math.min(MIN_BET, Math.max(MIN_BET, balance)))
   );
   const [error, setError] = useState('');
-  const [modalMountedAtMs] = useState<number>(() => Date.now());
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const expiredTriggeredForRef = useRef<string | null>(null);
 
   const parsedStake = Math.floor(Number(stakeText));
   const breakdown = computeBetBreakdown(
@@ -154,87 +109,20 @@ export default function PublicChallengeModal({
     }
   }, [initialView, myActiveChallenge, view]);
 
-  // 1-second clock tick for all live MM:SS countdowns (active card, waiting screen, and list)
-  useEffect(() => {
-    const rafId = window.requestAnimationFrame(() => {
-      setNowMs(Date.now());
-    });
-    const intervalId = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      window.clearInterval(intervalId);
-    };
-  }, []);
-
-  // Authoritative server clock estimate (never hide or expire rooms early using skewed local time)
-  const safeOffsetMs = Number.isFinite(serverTimeOffsetMs) ? serverTimeOffsetMs : 0;
-  const serverNowMs = nowMs + safeOffsetMs;
-
-  // Auto-expire creator's active waiting challenge ONLY when server clock confirms time is up
-  const activeChallengeId = myActiveChallenge?.id ?? null;
-  const activeChallengeStatus = myActiveChallenge?.status ?? null;
-  const activeChallengeExpiresAt = myActiveChallenge?.expires_at ?? null;
-  const activeChallengeCreatedAt = myActiveChallenge?.created_at ?? null;
-
-  useEffect(() => {
-    if (!hasServerTime || !activeChallengeId || activeChallengeStatus !== 'waiting') return;
-    const deadlineMs = getChallengeDeadlineMs(
-      activeChallengeExpiresAt,
-      activeChallengeCreatedAt,
-      modalMountedAtMs
-    );
-    const rem = Math.max(0, Math.ceil((deadlineMs - serverNowMs) / 1000));
-    if (rem === 0 && expiredTriggeredForRef.current !== activeChallengeId) {
-      expiredTriggeredForRef.current = activeChallengeId;
-      void onExpirePublicChallenge();
-    }
-  }, [
-    hasServerTime,
-    activeChallengeId,
-    activeChallengeStatus,
-    activeChallengeExpiresAt,
-    activeChallengeCreatedAt,
-    modalMountedAtMs,
-    serverNowMs,
-    onExpirePublicChallenge,
-  ]);
-
-  // Only hide a challenge by expires_at when authoritative server clock confirms it expired
+  // Keep public challenges active until cancelled by the creator or joined by another player
   const liveAvailableChallenges = availableChallenges.filter(
     (c) =>
       c.is_public === true &&
       c.status === 'waiting' &&
       !c.guest_id &&
-      (!profile || c.host_id !== profile.id) &&
-      (!hasServerTime ||
-        getChallengeDeadlineMs(c.expires_at, c.created_at, modalMountedAtMs) >
-          serverNowMs)
+      (!profile || c.host_id !== profile.id)
   );
-
-  const myActiveSecondsLeft = myActiveChallenge
-    ? getSecondsRemaining(
-        myActiveChallenge.expires_at,
-        myActiveChallenge.created_at,
-        serverNowMs,
-        modalMountedAtMs
-      )
-    : 0;
 
   const isMyActiveLive = Boolean(
     myActiveChallenge &&
       (myActiveChallenge.status === 'waiting' ||
         myActiveChallenge.status === 'pending_host' ||
-        myActiveChallenge.status === 'playing') &&
-      (myActiveChallenge.is_public !== true ||
-        !hasServerTime ||
-        getChallengeDeadlineMs(
-          myActiveChallenge.expires_at,
-          myActiveChallenge.created_at,
-          modalMountedAtMs
-        ) > serverNowMs)
+        myActiveChallenge.status === 'playing')
   );
 
   const handleLaunch = async (e: React.FormEvent) => {
@@ -355,20 +243,6 @@ export default function PublicChallengeModal({
                   ringClassName="border-[#e50914]/70 ring-2 ring-[#e50914]/25"
                 />
               </div>
-              <div className="inline-flex items-center gap-2 rounded-lg bg-[#141418] border border-white/10 px-3.5 py-1.5">
-                <Timer
-                  className={`h-4 w-4 ${
-                    myActiveSecondsLeft <= 30 ? 'text-[#e50914]' : 'text-amber-400'
-                  }`}
-                />
-                <span
-                  className={`font-mono text-2xl font-extrabold tabular-nums ${
-                    myActiveSecondsLeft <= 30 ? 'text-[#e50914]' : 'text-white'
-                  }`}
-                >
-                  {formatCountdown(myActiveSecondsLeft)}
-                </span>
-              </div>
               <p className="text-sm font-semibold text-white">
                 Defi w la voye bay tout lòt jwè Tizè ki anliy yo!
               </p>
@@ -478,27 +352,6 @@ export default function PublicChallengeModal({
                       </p>
                     )}
                   </div>
-                  {myActiveChallenge.is_public &&
-                    myActiveChallenge.status !== 'playing' && (
-                      <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#0b0b0d] border border-white/10 px-2.5 py-1 shrink-0">
-                        <Timer
-                          className={`h-3.5 w-3.5 ${
-                            myActiveSecondsLeft <= 30
-                              ? 'text-[#e50914]'
-                              : 'text-amber-400'
-                          }`}
-                        />
-                        <span
-                          className={`font-mono text-sm font-extrabold tabular-nums ${
-                            myActiveSecondsLeft <= 30
-                              ? 'text-[#e50914]'
-                              : 'text-white'
-                          }`}
-                        >
-                          {formatCountdown(myActiveSecondsLeft)}
-                        </span>
-                      </div>
-                    )}
                 </div>
 
                 <div
@@ -619,12 +472,6 @@ export default function PublicChallengeModal({
                       const hostName =
                         hostInfo?.username || challenge.host_username || 'Jwè Tizè';
                       const hostAvatar = hostInfo?.avatar_url ?? null;
-                      const remSec = getSecondsRemaining(
-                        challenge.expires_at,
-                        challenge.created_at,
-                        serverNowMs,
-                        modalMountedAtMs
-                      );
                       const isAccepting = acceptingChallengeId === challenge.id;
 
                       return (
@@ -648,21 +495,6 @@ export default function PublicChallengeModal({
                                   Miz: <span className="text-white font-semibold">{formatHTG(challenge.stake)}</span>
                                 </p>
                               </div>
-                            </div>
-
-                            <div className="inline-flex items-center gap-1 rounded-lg bg-[#141418] border border-white/10 px-2.5 py-1 shrink-0">
-                              <Timer
-                                className={`h-3.5 w-3.5 ${
-                                  remSec <= 30 ? 'text-[#e50914]' : 'text-amber-400'
-                                }`}
-                              />
-                              <span
-                                className={`font-mono text-xs font-extrabold tabular-nums ${
-                                  remSec <= 30 ? 'text-[#e50914]' : 'text-white'
-                                }`}
-                              >
-                                {formatCountdown(remSec)}
-                              </span>
                             </div>
                           </div>
 
@@ -698,7 +530,7 @@ export default function PublicChallengeModal({
             ) : (
               <form onSubmit={handleLaunch} className="space-y-4">
                 <p className="text-sm text-[#a1a1aa] leading-relaxed">
-                  Chwazi miz la pou lanse yon defi ouvè pou 5 minit. Tout lòt itilizatè Tizè ki anliy ap resevwa yon notifikasyon.
+                  Chwazi miz la pou lanse yon defi ouvè. Tout lòt itilizatè Tizè ki anliy ap resevwa yon notifikasyon.
                 </p>
 
                 <div className="flex justify-between text-xs text-[#a1a1aa]">
@@ -815,7 +647,7 @@ export default function PublicChallengeModal({
                   ) : (
                     <Radio className="h-4 w-4" />
                   )}
-                  <span>Lanse Defi Piblik (5:00)</span>
+                  <span>Lanse Defi Piblik</span>
                 </button>
               </form>
             )}
