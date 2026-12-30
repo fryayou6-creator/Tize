@@ -2802,7 +2802,12 @@ export default function TizeApp() {
       )}
 
       {/* Modals */}
-      {showRules && <RulesModal onClose={() => setShowRules(false)} />}
+      {showRules && (
+        <RulesModal
+          activeGameTab={activeGameTab}
+          onClose={() => setShowRules(false)}
+        />
+      )}
 
       {showHistory && (
         <HistoryModal

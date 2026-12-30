@@ -6,6 +6,7 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  Eye,
   Home,
   Layers,
   Loader2,
@@ -395,6 +396,7 @@ export default function DominoBoard({
 }: DominoBoardProps) {
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [confirmExit, setConfirmExit] = useState(false);
+  const [inspectingBoard, setInspectingBoard] = useState(false);
   const [forfeiting, setForfeiting] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const boardContainerRef = useRef<HTMLDivElement | null>(null);
@@ -745,8 +747,21 @@ export default function DominoBoard({
           </motion.div>
         )}
 
+        {/* Floating button to reopen match result while inspecting ended board */}
+        {isMatchEnded && inspectingBoard && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20">
+            <button
+              type="button"
+              onClick={() => setInspectingBoard(false)}
+              className="h-10 px-4 rounded-xl bg-[#e50914] hover:bg-[#cc0812] text-white text-xs sm:text-sm font-bold shadow-xl shadow-black/50 transition whitespace-nowrap"
+            >
+              Wè Rezilta a
+            </button>
+          </div>
+        )}
+
         {/* Match Finished / Draw Overlay */}
-        {isMatchEnded && (
+        {isMatchEnded && !inspectingBoard && (
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -804,7 +819,10 @@ export default function DominoBoard({
                 {!isOnline && onReplay && (
                   <button
                     type="button"
-                    onClick={onReplay}
+                    onClick={() => {
+                      setInspectingBoard(false);
+                      onReplay();
+                    }}
                     className="w-full h-11 flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold transition"
                   >
                     <RotateCcw className="h-4 w-4" />
@@ -817,7 +835,15 @@ export default function DominoBoard({
                   className="w-full h-11 flex items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] text-white text-sm font-bold transition"
                 >
                   <Home className="h-4 w-4" />
-                  <span>Retounen nan Lobby</span>
+                  <span>{isOnline ? 'Meni Prensipal' : 'Retounen nan Lobby'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInspectingBoard(true)}
+                  className="w-full h-11 flex items-center justify-center gap-1.5 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/10 text-sm font-semibold text-white transition"
+                >
+                  <Eye className="h-4 w-4" />
+                  <span>Gade Tablo a</span>
                 </button>
               </div>
             </div>

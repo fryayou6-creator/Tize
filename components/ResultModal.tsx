@@ -34,8 +34,9 @@ export default function ResultModal({
   onMainMenu,
 }: ResultModalProps) {
   const isDraw = outcome.winner === 'draw';
-  const isFreeOnline = mode === 'bet_online' && outcome.stake === 0;
-  const isBetting = mode === 'bet_online' && outcome.stake > 0;
+  const isOnline = mode === 'bet_online';
+  const isFreeOnline = isOnline && outcome.stake === 0;
+  const isBetting = isOnline && outcome.stake > 0;
 
   let headline = '';
   let subtitle = '';
@@ -211,33 +212,56 @@ export default function ResultModal({
         )}
 
         <div className="mt-6 space-y-2.5">
-          <button
-            type="button"
-            onClick={onPlayAgain}
-            className="w-full h-12 flex items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] text-white text-sm font-bold transition active:scale-[0.98]"
-          >
-            <RotateCcw className="h-4 w-4" />
-            <span>{isBetting ? 'Nouvo Pari' : isFreeOnline ? 'Nouvo Pati Gratis' : 'Rejwe'}</span>
-          </button>
+          {isOnline ? (
+            <>
+              <button
+                type="button"
+                onClick={onMainMenu}
+                className="w-full h-12 flex items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] text-white text-sm font-bold transition active:scale-[0.98]"
+              >
+                <Home className="h-4 w-4" />
+                <span>Meni Prensipal</span>
+              </button>
+              <button
+                type="button"
+                onClick={onInspectBoard}
+                className="w-full h-11 flex items-center justify-center gap-1.5 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/10 text-sm font-semibold text-white transition"
+              >
+                <Eye className="h-4 w-4" />
+                <span>Gade Tablo a</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onPlayAgain}
+                className="w-full h-12 flex items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] text-white text-sm font-bold transition active:scale-[0.98]"
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span>Rejwe</span>
+              </button>
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={onInspectBoard}
-              className="h-11 flex items-center justify-center gap-1.5 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/10 text-sm font-semibold text-white transition"
-            >
-              <Eye className="h-4 w-4" />
-              <span>Gade Tablo a</span>
-            </button>
-            <button
-              type="button"
-              onClick={onMainMenu}
-              className="h-11 flex items-center justify-center gap-1.5 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/10 text-sm font-semibold text-white transition"
-            >
-              <Home className="h-4 w-4" />
-              <span>Meni Prensipal</span>
-            </button>
-          </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={onInspectBoard}
+                  className="h-11 flex items-center justify-center gap-1.5 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/10 text-sm font-semibold text-white transition"
+                >
+                  <Eye className="h-4 w-4" />
+                  <span>Gade Tablo a</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onMainMenu}
+                  className="h-11 flex items-center justify-center gap-1.5 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/10 text-sm font-semibold text-white transition"
+                >
+                  <Home className="h-4 w-4" />
+                  <span>Meni Prensipal</span>
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </motion.div>
     </div>
