@@ -162,7 +162,7 @@ export default function BasketLobby({
               {activeOnlineRoom.status === 'playing'
                 ? 'Match Basket an kous'
                 : activeOnlineRoom.status === 'ready'
-                ? 'Advèsè antre · Pare pou lanse'
+                ? 'Advèsè antre · Ap tann konfimasyon'
                 : activeOnlineRoom.is_public
                 ? 'Defi piblik Basket ou an atant'
                 : `Chanm prive · Kòd ${activeOnlineRoom.code}`}

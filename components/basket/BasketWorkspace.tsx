@@ -112,8 +112,6 @@ export default function BasketWorkspace({
   const popupAcceptingRef = useRef(false);
   const readyBusyRef = useRef(false);
   const dismissedPopupIdsRef = useRef<Set<string>>(new Set());
-  const seededChallengesRef = useRef(false);
-  const knownChallengeIdsRef = useRef<Set<string>>(new Set());
   const accessTokenRef = useRef<string | null>(null);
   const activeBetMatchIdRef = useRef<string | null>(activeBetMatchId);
   const activeBetAmountRef = useRef<number>(activeBetAmount);
@@ -215,69 +213,100 @@ export default function BasketWorkspace({
     [hydrateProfiles]
   );
 
-  // Strictly isolated public challenge board, real-time popup alert & active room sync
-  // (ONLY while Basket tab is active & signed in — unsubscribed cleanly on leave/unmount)
+  const [prevIsActiveTabState, setPrevIsActiveTabState] = useState(isActiveTab);
+  if (prevIsActiveTabState !== isActiveTab) {
+    setPrevIsActiveTabState(isActiveTab);
+    if (!isActiveTab && (popupChallenge !== null || popupError !== '')) {
+      setPopupChallenge(null);
+      setPopupError('');
+    }
+  }
+
+  // Strictly isolated public challenge board, automatic tab-entry popup,
+  // real-time popup alert & active room sync (ONLY while Basket tab is active & signed in)
   useEffect(() => {
     if (!isActiveTab || !isSignedIn || !supabase) return;
     let active = true;
 
     const refreshLobby = () => {
-      void fetchPublicBasketChallenges().then((rows) => {
-        if (!active) return;
-        setPublicChallenges(rows);
-        hydrateProfiles(rows);
-
-        // Dismiss popup if challenge is no longer waiting
-        setPopupChallenge((prev) => {
-          if (!prev) return null;
-          return rows.some((r) => r.id === prev.id && r.status === 'waiting') ? prev : null;
-        });
-
-        if (!seededChallengesRef.current) {
-          seededChallengesRef.current = true;
-          for (const r of rows) {
-            knownChallengeIdsRef.current.add(r.id);
-          }
-        } else {
-          for (const r of rows) {
-            if (!knownChallengeIdsRef.current.has(r.id)) {
-              knownChallengeIdsRef.current.add(r.id);
-              maybeShowPopup(r);
-            }
-          }
-        }
-      });
-
       const uid = myUserIdRef.current;
-      if (uid) {
-        void fetchMyBasketMatchHistory(uid).then((items) => {
-          if (active) setRemoteHistory(items);
-        });
-        void fetchMyActiveBasketRoom(uid).then((room) => {
-          if (!active) return;
-          if (room) {
-            hydrateProfiles([room]);
+
+      void Promise.all([
+        fetchPublicBasketChallenges(),
+        uid ? fetchMyActiveBasketRoom(uid) : Promise.resolve(null),
+      ]).then(([rows, myActiveRoom]) => {
+        if (!active) return;
+
+        setPublicChallenges(rows);
+        const toHydrate = myActiveRoom ? [...rows, myActiveRoom] : rows;
+        hydrateProfiles(toHydrate);
+
+        if (uid) {
+          if (myActiveRoom) {
             setActiveOnlineRoom((prev) => {
               if (
                 prev &&
-                prev.id === room.id &&
-                prev.status === room.status &&
-                prev.guest_id === room.guest_id
+                prev.id === myActiveRoom.id &&
+                prev.status === myActiveRoom.status &&
+                prev.guest_id === myActiveRoom.guest_id
               ) {
                 return prev;
               }
-              return room;
+              return myActiveRoom;
             });
-          } else {
-            setActiveOnlineRoom((prev) =>
-              prev &&
-              (prev.status === 'finished' ||
-                prev.status === 'forfeited' ||
-                prev.status === 'draw')
-                ? prev
-                : null
-            );
+            // Never overlap a challenge popup with an existing active room
+            setPopupChallenge(null);
+            setPopupError('');
+            return;
           }
+
+          setActiveOnlineRoom((prev) =>
+            prev &&
+            (prev.status === 'finished' ||
+              prev.status === 'forfeited' ||
+              prev.status === 'draw')
+              ? prev
+              : null
+          );
+        }
+
+        // Auto-show popup for the newest eligible open public challenge on tab entry & refresh
+        // (never to creator, never if dismissed with Refize in this session, never while playing)
+        if (!uid || viewRef.current !== 'lobby' || activeOnlineRoomRef.current !== null) {
+          setPopupChallenge((prev) => {
+            if (!prev) return null;
+            return rows.some((r) => r.id === prev.id && r.status === 'waiting') ? prev : null;
+          });
+          return;
+        }
+
+        const currentStillValid = (prev: BasketRoom | null) =>
+          Boolean(
+            prev &&
+              prev.host_id !== uid &&
+              !dismissedPopupIdsRef.current.has(prev.id) &&
+              rows.some((r) => r.id === prev.id && r.status === 'waiting')
+          );
+
+        const eligible = rows.find(
+          (r) =>
+            r.is_public &&
+            r.status === 'waiting' &&
+            r.host_id !== uid &&
+            !dismissedPopupIdsRef.current.has(r.id)
+        );
+
+        if (eligible) {
+          setPopupChallenge((prev) => (currentStillValid(prev) ? prev : eligible));
+          setPopupError('');
+        } else {
+          setPopupChallenge(null);
+        }
+      });
+
+      if (uid) {
+        void fetchMyBasketMatchHistory(uid).then((items) => {
+          if (active) setRemoteHistory(items);
         });
       }
     };
@@ -285,9 +314,22 @@ export default function BasketWorkspace({
     const handleRealtimeEvent = (event: BasketPublicRoomEvent) => {
       if (!active) return;
       const { eventType, newRoom, oldId } = event;
+      const currentActive = activeOnlineRoomRef.current;
+
+      // Fast-path: if this realtime update affects the user's own active room
+      // (e.g. Guest just clicked Antre -> 'ready', or Host clicked Jwe/Anile)
+      if (newRoom && currentActive && newRoom.id === currentActive.id) {
+        hydrateProfiles([newRoom]);
+        setActiveOnlineRoom(newRoom);
+        if (newRoom.status === 'ready') {
+          setPrivateModalMode(null);
+          setPublicModalOpen(false);
+          setPopupChallenge(null);
+          setReadyActionError('');
+        }
+      }
 
       if (eventType === 'INSERT' && newRoom && newRoom.is_public && newRoom.status === 'waiting') {
-        knownChallengeIdsRef.current.add(newRoom.id);
         setPublicChallenges((prev) =>
           prev.some((r) => r.id === newRoom.id) ? prev : [newRoom, ...prev]
         );
@@ -303,10 +345,8 @@ export default function BasketWorkspace({
               ? prev.map((r) => (r.id === newRoom.id ? newRoom : r))
               : [newRoom, ...prev]
           );
-          if (!knownChallengeIdsRef.current.has(newRoom.id)) {
-            knownChallengeIdsRef.current.add(newRoom.id);
-            maybeShowPopup(newRoom);
-          }
+          hydrateProfiles([newRoom]);
+          maybeShowPopup(newRoom);
         } else {
           setPublicChallenges((prev) => prev.filter((r) => r.id !== newRoom.id));
           setPopupChallenge((prev) => (prev && prev.id === newRoom.id ? null : prev));
@@ -843,7 +883,6 @@ export default function BasketWorkspace({
       setOnlineSettleError('');
       setReadyActionError('');
       setPopupChallenge(null);
-      knownChallengeIdsRef.current.add(room.id);
       setActiveOnlineRoom(room);
       if (room.is_public) {
         setPublicChallenges((prev) =>
@@ -965,7 +1004,10 @@ export default function BasketWorkspace({
       }
       setActiveOnlineRoom(null);
       setReadyActionError('');
-      if (!res.guestLeft) {
+      if (res.guestLeft) {
+        // Avoid immediately re-popping the same challenge the Guest just cancelled
+        dismissedPopupIdsRef.current.add(room.id);
+      } else {
         setPublicChallenges((prev) => prev.filter((r) => r.id !== room.id));
       }
     } finally {

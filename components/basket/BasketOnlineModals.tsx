@@ -1062,7 +1062,7 @@ export function BasketPublicChallengePopup({
           className="h-10 flex items-center justify-center gap-1.5 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/15 text-white text-sm font-semibold disabled:opacity-50 transition"
         >
           <X className="h-4 w-4" />
-          <span>Fèmen</span>
+          <span>Refize</span>
         </button>
       </div>
     </motion.div>
@@ -1115,14 +1115,19 @@ export function BasketPendingHostModal({
         <div className="space-y-2">
           <div className="inline-flex items-center justify-center gap-2 text-xs font-bold uppercase tracking-wide text-amber-400">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            <span>Basket 1v1 (90s) · An Atant</span>
+            <span>
+              {room.is_public ? 'Defi Piblik · An Atant' : 'Pati Prive · An Atant'}
+            </span>
           </div>
           <h2
             id="basket-pending-host-title"
             className="font-display text-lg font-extrabold text-white leading-snug"
           >
-            Ap tann {hostName} lanse pati a...
+            N ap tann konfimasyon {hostName}...
           </h2>
+          <p className="text-xs font-semibold text-orange-400">
+            Basket 1v1 · 90s
+          </p>
           <p className="text-xs text-[#a1a1aa]">
             {room.is_free ? (
               <span className="font-semibold text-orange-400">Pati Prive Gratis (0 HTG)</span>
@@ -1132,7 +1137,7 @@ export function BasketPendingHostModal({
                 <span className="font-mono font-bold text-white">
                   {formatHTG(room.stake)}
                 </span>{' '}
-                · Gany (90%):{' '}
+                · Ganyan an pran:{' '}
                 <span className="font-mono font-bold text-emerald-400">
                   {formatHTG(room.winner_payout)}
                 </span>
@@ -1148,15 +1153,22 @@ export function BasketPendingHostModal({
           </div>
         )}
 
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onCancel}
-          className="w-full h-11 flex items-center justify-center gap-2 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/15 text-sm font-semibold text-[#a1a1aa] hover:text-white disabled:opacity-50 transition"
-        >
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <X className="h-4 w-4" />}
-          <span>{room.is_free ? 'Kite chanm lan' : `Anile & Ranbouse ${formatHTG(room.stake)}`}</span>
-        </button>
+        <div className="space-y-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onCancel}
+            className="w-full h-11 flex items-center justify-center gap-2 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/15 text-sm font-semibold text-[#a1a1aa] hover:text-white disabled:opacity-50 transition"
+          >
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <X className="h-4 w-4" />}
+            <span>Anile</span>
+          </button>
+          {!room.is_free && room.stake > 0 && (
+            <p className="text-[11px] text-[#71717a]">
+              Si w anile, {formatHTG(room.stake)} ou a ap retounen sou balans ou.
+            </p>
+          )}
+        </div>
       </motion.div>
     </div>
   );
@@ -1209,14 +1221,19 @@ export function BasketHostConfirmModal({
 
         <div className="space-y-2">
           <p className="text-xs font-bold uppercase tracking-wide text-orange-400">
-            Basket 1v1 (90s) · Pare pou Lanse
+            {room.is_public ? 'Defi Piblik · Konfimasyon' : 'Pati Prive · Konfimasyon'}
           </p>
           <h2
             id="basket-host-confirm-title"
             className="font-display text-lg font-extrabold text-white leading-snug"
           >
-            {guestName} antre nan chanm ou a!
+            {room.is_public
+              ? `${guestName} antre nan defi ou a. Èske ou vle jwe?`
+              : `${guestName} antre nan chanm ou a. Èske ou vle jwe?`}
           </h2>
+          <p className="text-xs font-semibold text-orange-400">
+            Basket 1v1 · 90s
+          </p>
           <p className="text-xs text-[#a1a1aa]">
             {room.is_free ? (
               <span className="font-semibold text-orange-400">Pati Prive Gratis (0 HTG)</span>
@@ -1226,7 +1243,7 @@ export function BasketHostConfirmModal({
                 <span className="font-mono font-bold text-white">
                   {formatHTG(room.stake)}
                 </span>{' '}
-                · Gany (90%):{' '}
+                · Ganyan an pran:{' '}
                 <span className="font-mono font-bold text-emerald-400">
                   {formatHTG(room.winner_payout)}
                 </span>
@@ -1263,7 +1280,7 @@ export function BasketHostConfirmModal({
             ) : (
               <Play className="h-4 w-4 fill-current" />
             )}
-            <span>Lanse</span>
+            <span>Jwe</span>
           </button>
         </div>
       </motion.div>
