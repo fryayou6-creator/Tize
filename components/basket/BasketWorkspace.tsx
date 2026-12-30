@@ -10,6 +10,10 @@ import {
   createBasketHistoryId,
 } from '@/lib/basket';
 import {
+  BasketPlayerProfile,
+  BasketPublicRoomEvent,
+  cancelBasketRoom,
+  fetchBasketProfilesByIds,
   fetchBasketRoomById,
   fetchMyActiveBasketRoom,
   fetchMyBasketMatchHistory,
@@ -19,8 +23,10 @@ import {
   forfeitBasketBotBetKeepalive,
   forfeitBasketRoom,
   forfeitBasketRoomKeepalive,
+  joinBasketRoom,
   settleBasketBotBet,
   startBasketBotBet,
+  startBasketRoom,
   subscribeToBasketRoom,
   subscribeToPublicBasketChallenges,
 } from '@/lib/basket-service';
@@ -33,8 +39,11 @@ import BasketGameCanvas, {
 import BasketLobby from './BasketLobby';
 import BasketOnlineCanvas from './BasketOnlineCanvas';
 import {
+  BasketHostConfirmModal,
+  BasketPendingHostModal,
   BasketPrivateRoomModal,
   BasketPublicChallengeModal,
+  BasketPublicChallengePopup,
 } from './BasketOnlineModals';
 
 interface BasketWorkspaceProps {
@@ -82,23 +91,37 @@ export default function BasketWorkspace({
 
   // Isolated online multiplayer state
   const [publicChallenges, setPublicChallenges] = useState<BasketRoom[]>([]);
+  const [profilesById, setProfilesById] = useState<Record<string, BasketPlayerProfile>>({});
   const [activeOnlineRoom, setActiveOnlineRoom] = useState<BasketRoom | null>(null);
   const [remoteHistory, setRemoteHistory] = useState<BasketMatchHistoryItem[]>([]);
   const [privateModalMode, setPrivateModalMode] = useState<'free' | 'bet' | null>(null);
   const [publicModalOpen, setPublicModalOpen] = useState(false);
+  const [popupChallenge, setPopupChallenge] = useState<BasketRoom | null>(null);
+  const [popupAccepting, setPopupAccepting] = useState(false);
+  const [popupError, setPopupError] = useState('');
+  const [readyActionBusy, setReadyActionBusy] = useState(false);
+  const [readyActionError, setReadyActionError] = useState('');
   const [onlineSettling, setOnlineSettling] = useState(false);
   const [onlineSettleError, setOnlineSettleError] = useState('');
   const [onlineForfeitReason, setOnlineForfeitReason] = useState<string | null>(null);
 
-  // Refs for anti-double-click, listener freshness & instant idempotent forfeit
+  // Refs for anti-double-click, listener freshness & zero duplicate effects
   const startingBetRef = useRef(false);
   const betSettledRef = useRef(false);
   const onlineSettledRef = useRef(false);
+  const popupAcceptingRef = useRef(false);
+  const readyBusyRef = useRef(false);
+  const dismissedPopupIdsRef = useRef<Set<string>>(new Set());
+  const seededChallengesRef = useRef(false);
+  const knownChallengeIdsRef = useRef<Set<string>>(new Set());
   const accessTokenRef = useRef<string | null>(null);
   const activeBetMatchIdRef = useRef<string | null>(activeBetMatchId);
   const activeBetAmountRef = useRef<number>(activeBetAmount);
   const activeOnlineRoomRef = useRef<BasketRoom | null>(activeOnlineRoom);
   const myUserIdRef = useRef<string | null>(myUserId);
+  const viewRef = useRef<'lobby' | 'playing' | 'online_playing'>(view);
+  const prevIsActiveTabRef = useRef<boolean>(isActiveTab);
+  const balanceRef = useRef<number>(balance);
   const liveScoreRef = useRef({ myScore: 0, botScore: 0, wentToSuddenDeath: false });
   const liveOnlineScoreRef = useRef({ hostScore: 0, guestScore: 0 });
   const onBalanceUpdateRef = useRef(onBalanceUpdate);
@@ -109,22 +132,30 @@ export default function BasketWorkspace({
     activeBetAmountRef.current = activeBetAmount;
     activeOnlineRoomRef.current = activeOnlineRoom;
     myUserIdRef.current = myUserId;
+    viewRef.current = view;
+    balanceRef.current = balance;
     onBalanceUpdateRef.current = onBalanceUpdate;
     onRecordBasketHistoryRef.current = onRecordBasketHistory;
-  }, [activeBetMatchId, activeBetAmount, activeOnlineRoom, myUserId, onBalanceUpdate, onRecordBasketHistory]);
+  }, [
+    activeBetMatchId,
+    activeBetAmount,
+    activeOnlineRoom,
+    myUserId,
+    view,
+    balance,
+    onBalanceUpdate,
+    onRecordBasketHistory,
+  ]);
 
-  // Load current session user ID & access token when signed in
+  // Load current session user ID & access token
   useEffect(() => {
     if (!supabase) return;
     let active = true;
-    const syncSession = () => {
-      void supabase?.auth.getSession().then(({ data }) => {
-        if (!active) return;
-        setMyUserId(data.session?.user?.id ?? null);
-        accessTokenRef.current = data.session?.access_token ?? null;
-      });
-    };
-    syncSession();
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      setMyUserId(data.session?.user?.id ?? null);
+      accessTokenRef.current = data.session?.access_token ?? null;
+    });
 
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!active) return;
@@ -149,29 +180,100 @@ export default function BasketWorkspace({
     };
   }, [onMatchActiveChange]);
 
-  // Strictly isolated public challenge board & active room sync (ONLY while Basket tab is active & signed in)
+  // Cache avatars & usernames from public.profiles for Basket challenges/rooms
+  const hydrateProfiles = useCallback((rooms: BasketRoom[]) => {
+    const ids: string[] = [];
+    for (const r of rooms) {
+      if (r.host_id) ids.push(r.host_id);
+      if (r.guest_id) ids.push(r.guest_id);
+    }
+    if (ids.length === 0) return;
+    void fetchBasketProfilesByIds(ids).then((map) => {
+      if (Object.keys(map).length === 0) return;
+      setProfilesById((prev) => ({ ...prev, ...map }));
+    });
+  }, []);
+
+  // Show popup notification for incoming public challenge (NEVER to creator)
+  const maybeShowPopup = useCallback(
+    (room: BasketRoom) => {
+      const uid = myUserIdRef.current;
+      if (!uid) return;
+      if (!room.is_public || room.status !== 'waiting') return;
+      if (room.host_id === uid) return; // creator NEVER receives own notification
+      if (dismissedPopupIdsRef.current.has(room.id)) return;
+      if (viewRef.current !== 'lobby') return;
+      if (activeOnlineRoomRef.current !== null) return;
+
+      hydrateProfiles([room]);
+      setPopupError('');
+      setPopupChallenge((prev) => {
+        if (prev && prev.id === room.id) return prev;
+        return room;
+      });
+    },
+    [hydrateProfiles]
+  );
+
+  // Strictly isolated public challenge board, real-time popup alert & active room sync
+  // (ONLY while Basket tab is active & signed in — unsubscribed cleanly on leave/unmount)
   useEffect(() => {
     if (!isActiveTab || !isSignedIn || !supabase) return;
     let active = true;
 
     const refreshLobby = () => {
       void fetchPublicBasketChallenges().then((rows) => {
-        if (active) setPublicChallenges(rows);
+        if (!active) return;
+        setPublicChallenges(rows);
+        hydrateProfiles(rows);
+
+        // Dismiss popup if challenge is no longer waiting
+        setPopupChallenge((prev) => {
+          if (!prev) return null;
+          return rows.some((r) => r.id === prev.id && r.status === 'waiting') ? prev : null;
+        });
+
+        if (!seededChallengesRef.current) {
+          seededChallengesRef.current = true;
+          for (const r of rows) {
+            knownChallengeIdsRef.current.add(r.id);
+          }
+        } else {
+          for (const r of rows) {
+            if (!knownChallengeIdsRef.current.has(r.id)) {
+              knownChallengeIdsRef.current.add(r.id);
+              maybeShowPopup(r);
+            }
+          }
+        }
       });
-      if (myUserId) {
-        void fetchMyBasketMatchHistory(myUserId).then((items) => {
+
+      const uid = myUserIdRef.current;
+      if (uid) {
+        void fetchMyBasketMatchHistory(uid).then((items) => {
           if (active) setRemoteHistory(items);
         });
-        void fetchMyActiveBasketRoom(myUserId).then((room) => {
+        void fetchMyActiveBasketRoom(uid).then((room) => {
           if (!active) return;
           if (room) {
+            hydrateProfiles([room]);
             setActiveOnlineRoom((prev) => {
-              if (prev && prev.id === room.id && prev.status === room.status) return prev;
+              if (
+                prev &&
+                prev.id === room.id &&
+                prev.status === room.status &&
+                prev.guest_id === room.guest_id
+              ) {
+                return prev;
+              }
               return room;
             });
           } else {
             setActiveOnlineRoom((prev) =>
-              prev && (prev.status === 'finished' || prev.status === 'forfeited' || prev.status === 'draw')
+              prev &&
+              (prev.status === 'finished' ||
+                prev.status === 'forfeited' ||
+                prev.status === 'draw')
                 ? prev
                 : null
             );
@@ -180,8 +282,46 @@ export default function BasketWorkspace({
       }
     };
 
+    const handleRealtimeEvent = (event: BasketPublicRoomEvent) => {
+      if (!active) return;
+      const { eventType, newRoom, oldId } = event;
+
+      if (eventType === 'INSERT' && newRoom && newRoom.is_public && newRoom.status === 'waiting') {
+        knownChallengeIdsRef.current.add(newRoom.id);
+        setPublicChallenges((prev) =>
+          prev.some((r) => r.id === newRoom.id) ? prev : [newRoom, ...prev]
+        );
+        hydrateProfiles([newRoom]);
+        maybeShowPopup(newRoom);
+        return;
+      }
+
+      if (eventType === 'UPDATE' && newRoom) {
+        if (newRoom.is_public && newRoom.status === 'waiting') {
+          setPublicChallenges((prev) =>
+            prev.some((r) => r.id === newRoom.id)
+              ? prev.map((r) => (r.id === newRoom.id ? newRoom : r))
+              : [newRoom, ...prev]
+          );
+          if (!knownChallengeIdsRef.current.has(newRoom.id)) {
+            knownChallengeIdsRef.current.add(newRoom.id);
+            maybeShowPopup(newRoom);
+          }
+        } else {
+          setPublicChallenges((prev) => prev.filter((r) => r.id !== newRoom.id));
+          setPopupChallenge((prev) => (prev && prev.id === newRoom.id ? null : prev));
+        }
+        return;
+      }
+
+      if (eventType === 'DELETE' && oldId) {
+        setPublicChallenges((prev) => prev.filter((r) => r.id !== oldId));
+        setPopupChallenge((prev) => (prev && prev.id === oldId ? null : prev));
+      }
+    };
+
     refreshLobby();
-    const unsub = subscribeToPublicBasketChallenges(refreshLobby);
+    const unsub = subscribeToPublicBasketChallenges(handleRealtimeEvent);
     const poll = window.setInterval(refreshLobby, 6000);
 
     return () => {
@@ -189,7 +329,7 @@ export default function BasketWorkspace({
       unsub();
       window.clearInterval(poll);
     };
-  }, [isActiveTab, isSignedIn, myUserId]);
+  }, [isActiveTab, isSignedIn, myUserId, hydrateProfiles, maybeShowPopup]);
 
   // Record finished online room into Basket history cleanly (deduped by room.id)
   const recordOnlineRoomResult = useCallback((room: BasketRoom) => {
@@ -204,7 +344,8 @@ export default function BasketWorkspace({
     });
   }, []);
 
-  // Watch active online room for opponent joining, finishing, or forfeiting
+  // Watch active online room continuously ('waiting' -> 'ready' -> 'playing' -> closed)
+  // NOTE: `view` is read via viewRef so the Realtime channel NEVER drops mid-transition!
   const activeOnlineRoomId = activeOnlineRoom?.id ?? null;
   const activeOnlineRoomStatus = activeOnlineRoom?.status ?? null;
   useEffect(() => {
@@ -221,11 +362,27 @@ export default function BasketWorkspace({
     let active = true;
     const applyUpdate = (updated: BasketRoom) => {
       if (!active) return;
+      hydrateProfiles([updated]);
       setActiveOnlineRoom(updated);
-      if (updated.status === 'playing') {
+
+      if (updated.status === 'ready') {
+        // Close lobby/code modals so the 2-step launch confirmation modal takes focus
         setPrivateModalMode(null);
         setPublicModalOpen(false);
-        setView('online_playing');
+        setPopupChallenge(null);
+        setReadyActionError('');
+      } else if (updated.status === 'playing') {
+        setPrivateModalMode(null);
+        setPublicModalOpen(false);
+        setPopupChallenge(null);
+        setReadyActionError('');
+        setReadyActionBusy(false);
+        if (viewRef.current !== 'online_playing') {
+          onlineSettledRef.current = false;
+          setOnlineForfeitReason(null);
+          setOnlineSettleError('');
+          setView('online_playing');
+        }
       } else if (
         updated.status === 'finished' ||
         updated.status === 'forfeited' ||
@@ -233,7 +390,6 @@ export default function BasketWorkspace({
       ) {
         onlineSettledRef.current = true;
         recordOnlineRoomResult(updated);
-        // Refresh balance via current profile query if available
         const uid = myUserIdRef.current;
         if (uid && supabase && !updated.is_free) {
           void supabase
@@ -248,24 +404,46 @@ export default function BasketWorkspace({
             });
         }
       } else if (updated.status === 'cancelled') {
+        const uid = myUserIdRef.current;
+        if (uid && supabase && !updated.is_free) {
+          void supabase
+            .from('profiles')
+            .select('balance')
+            .eq('id', uid)
+            .maybeSingle()
+            .then(({ data }) => {
+              if (active && data && typeof data.balance === 'number') {
+                onBalanceUpdateRef.current(Math.round(data.balance));
+              }
+            });
+        }
         setActiveOnlineRoom(null);
-        if (view === 'online_playing') setView('lobby');
+        setReadyActionBusy(false);
+        setReadyActionError('');
+        if (viewRef.current === 'online_playing') setView('lobby');
       }
     };
 
     const unsub = subscribeToBasketRoom(activeOnlineRoomId, applyUpdate);
+    const pollMs = activeOnlineRoomStatus === 'playing' ? 3000 : 1600;
     const poll = window.setInterval(() => {
       void fetchBasketRoomById(activeOnlineRoomId).then((room) => {
         if (room) applyUpdate(room);
       });
-    }, 2500);
+    }, pollMs);
 
     return () => {
       active = false;
       unsub();
       window.clearInterval(poll);
     };
-  }, [activeOnlineRoomId, activeOnlineRoomStatus, isActiveTab, recordOnlineRoomResult, view]);
+  }, [
+    activeOnlineRoomId,
+    activeOnlineRoomStatus,
+    isActiveTab,
+    hydrateProfiles,
+    recordOnlineRoomResult,
+  ]);
 
   // Execute instant forfeit ONLY for active Bot Lejand Bet matches
   const triggerImmediateForfeit = useCallback((reason: string, useKeepalive = false) => {
@@ -331,7 +509,30 @@ export default function BasketWorkspace({
     [recordOnlineRoomResult]
   );
 
-  // Automatic forfeit listeners for active Bot Lejand Bet matches
+  // Trigger instant forfeit if user switches away from Basket tab mid-match
+  useEffect(() => {
+    const wasActive = prevIsActiveTabRef.current;
+    prevIsActiveTabRef.current = isActiveTab;
+    if (wasActive && !isActiveTab) {
+      if (viewRef.current === 'online_playing' && activeOnlineRoomRef.current?.status === 'playing') {
+        triggerImmediateOnlineForfeit(
+          'Ou te kite onglet Basket la pandan match anliy lan. Match la pèdi otomatikman.',
+          true
+        );
+      } else if (
+        viewRef.current === 'playing' &&
+        activeBetMatchIdRef.current &&
+        !betSettledRef.current
+      ) {
+        triggerImmediateForfeit(
+          'Ou te kite onglet Basket la pandan match Pari a. Match la pèdi otomatikman epi miz la pa retounen.',
+          true
+        );
+      }
+    }
+  }, [isActiveTab, triggerImmediateForfeit, triggerImmediateOnlineForfeit]);
+
+  // Automatic browser-level forfeit listeners for active Bot Lejand Bet matches
   const isLiveBetActive =
     isActiveTab &&
     view === 'playing' &&
@@ -374,7 +575,7 @@ export default function BasketWorkspace({
     };
   }, [isLiveBetActive, triggerImmediateForfeit]);
 
-  // Automatic forfeit listeners for active Online PvP Basket matches
+  // Automatic browser-level forfeit listeners for active Online PvP Basket matches
   const isLiveOnlineActive =
     isActiveTab &&
     view === 'online_playing' &&
@@ -417,6 +618,7 @@ export default function BasketWorkspace({
 
   const handleStartFreeMatch = useCallback(() => {
     setBetError('');
+    setPopupChallenge(null);
     setMatchMode('free');
     setDifficulty('medium');
     setActiveBetMatchId(null);
@@ -450,6 +652,7 @@ export default function BasketWorkspace({
 
       startingBetRef.current = true;
       setIsStartingBet(true);
+      setPopupChallenge(null);
 
       try {
         if (supabase) {
@@ -506,6 +709,8 @@ export default function BasketWorkspace({
     setOnlineSettleError('');
     setOnlineForfeitReason(null);
     setOnlineSettling(false);
+    setReadyActionBusy(false);
+    setReadyActionError('');
     onlineSettledRef.current = false;
   }, []);
 
@@ -636,6 +841,9 @@ export default function BasketWorkspace({
       onlineSettledRef.current = false;
       setOnlineForfeitReason(null);
       setOnlineSettleError('');
+      setReadyActionError('');
+      setPopupChallenge(null);
+      knownChallengeIdsRef.current.add(room.id);
       setActiveOnlineRoom(room);
       if (room.is_public) {
         setPublicChallenges((prev) =>
@@ -646,28 +854,125 @@ export default function BasketWorkspace({
     [onBalanceUpdate]
   );
 
+  // When Guest joins a room (from Private Code, Public List, or Real-Time Popup),
+  // enter 'ready' waiting state (or 'playing' directly if server already started).
   const handleRoomJoined = useCallback(
     (room: BasketRoom, newBalance?: number) => {
       if (typeof newBalance === 'number') onBalanceUpdate(newBalance);
       onlineSettledRef.current = false;
       setOnlineForfeitReason(null);
       setOnlineSettleError('');
-      setActiveOnlineRoom(room);
+      setReadyActionError('');
+      setPopupChallenge(null);
       setPrivateModalMode(null);
       setPublicModalOpen(false);
-      setView('online_playing');
+      hydrateProfiles([room]);
+      setActiveOnlineRoom(room);
+      if (room.status === 'playing') {
+        setView('online_playing');
+      }
     },
-    [onBalanceUpdate]
+    [hydrateProfiles, onBalanceUpdate]
   );
 
   const handleRoomCancelled = useCallback(
     (roomId: string, newBalance?: number) => {
       if (typeof newBalance === 'number') onBalanceUpdate(newBalance);
       setPublicChallenges((prev) => prev.filter((r) => r.id !== roomId));
+      setPopupChallenge((prev) => (prev && prev.id === roomId ? null : prev));
       setActiveOnlineRoom((prev) => (prev?.id === roomId ? null : prev));
+      setReadyActionError('');
     },
     [onBalanceUpdate]
   );
+
+  // Popup Accept handler (with balance & double-click guard)
+  const handleAcceptPopup = useCallback(
+    async (room: BasketRoom) => {
+      if (popupAcceptingRef.current) return;
+      setPopupError('');
+      if (!isSignedIn) {
+        onOpenAuth();
+        return;
+      }
+      if (!room.is_free && room.stake > balanceRef.current) {
+        setPopupError(`Balans ou ensifizan (${balanceRef.current} HTG).`);
+        return;
+      }
+
+      popupAcceptingRef.current = true;
+      setPopupAccepting(true);
+      try {
+        const res = await joinBasketRoom({ roomId: room.id });
+        if (!res.ok || !res.room) {
+          setPopupError(res.error || 'Pa kapab antre nan defi sa a.');
+          return;
+        }
+        handleRoomJoined(res.room, res.newBalance);
+      } finally {
+        popupAcceptingRef.current = false;
+        setPopupAccepting(false);
+      }
+    },
+    [handleRoomJoined, isSignedIn, onOpenAuth]
+  );
+
+  const handleDismissPopup = useCallback((roomId: string) => {
+    dismissedPopupIdsRef.current.add(roomId);
+    setPopupChallenge((prev) => (prev && prev.id === roomId ? null : prev));
+    setPopupError('');
+  }, []);
+
+  // Host clicks "Lanse" in BasketHostConfirmModal ('ready' -> 'playing')
+  const handleHostLaunchMatch = useCallback(async () => {
+    const room = activeOnlineRoomRef.current;
+    if (!room || readyBusyRef.current) return;
+    setReadyActionError('');
+    readyBusyRef.current = true;
+    setReadyActionBusy(true);
+    try {
+      const res = await startBasketRoom(room.id);
+      if (!res.ok || !res.room) {
+        setReadyActionError(res.error || 'Pa kapab lanse match la.');
+        return;
+      }
+      onlineSettledRef.current = false;
+      setOnlineForfeitReason(null);
+      setOnlineSettleError('');
+      setActiveOnlineRoom(res.room);
+      setView('online_playing');
+    } finally {
+      readyBusyRef.current = false;
+      setReadyActionBusy(false);
+    }
+  }, []);
+
+  // Host cancels ('ready' -> 'cancelled', refunds BOTH) OR Guest leaves ('ready' -> 'waiting', refunds Guest)
+  const handleReadyCancel = useCallback(async () => {
+    const room = activeOnlineRoomRef.current;
+    if (!room || readyBusyRef.current) return;
+    setReadyActionError('');
+    readyBusyRef.current = true;
+    setReadyActionBusy(true);
+    try {
+      const res = await cancelBasketRoom(room.id);
+      if (!res.ok) {
+        setReadyActionError(res.error || 'Pa kapab anile chanm nan.');
+        return;
+      }
+      if (typeof res.newBalance === 'number') {
+        onBalanceUpdateRef.current(res.newBalance);
+      }
+      setActiveOnlineRoom(null);
+      setReadyActionError('');
+      if (!res.guestLeft) {
+        setPublicChallenges((prev) => prev.filter((r) => r.id !== room.id));
+      }
+    } finally {
+      readyBusyRef.current = false;
+      setReadyActionBusy(false);
+    }
+  }, []);
 
   const handleResumeActiveRoom = useCallback(() => {
     if (!activeOnlineRoom) return;
@@ -678,6 +983,10 @@ export default function BasketWorkspace({
       setView('online_playing');
       return;
     }
+    if (activeOnlineRoom.status === 'ready') {
+      // Ready modal automatically opens from state below
+      return;
+    }
     if (activeOnlineRoom.is_public) {
       setPublicModalOpen(true);
     } else {
@@ -685,7 +994,7 @@ export default function BasketWorkspace({
     }
   }, [activeOnlineRoom]);
 
-  // Merge local Bot history + remote online PvP history for the Basket stats strip
+  // Merge local Bot history + remote online PvP history for Basket stats strip
   const mergedHistory = useMemo(() => {
     const map = new Map<string, BasketMatchHistoryItem>();
     for (const item of basketHistory) map.set(item.id, item);
@@ -697,9 +1006,20 @@ export default function BasketWorkspace({
     );
   }, [basketHistory, remoteHistory]);
 
+  const showReadyModal =
+    isActiveTab &&
+    view === 'lobby' &&
+    activeOnlineRoom !== null &&
+    activeOnlineRoom.status === 'ready' &&
+    myUserId !== null;
+
+  const isHostOfActiveRoom =
+    activeOnlineRoom !== null && myUserId !== null && activeOnlineRoom.host_id === myUserId;
+
   if (view === 'online_playing' && activeOnlineRoom && myUserId) {
     return (
       <BasketOnlineCanvas
+        key={activeOnlineRoom.id}
         room={activeOnlineRoom}
         myUserId={myUserId}
         isActiveTab={isActiveTab}
@@ -806,6 +1126,7 @@ export default function BasketWorkspace({
           myUserId={myUserId}
           balance={balance}
           challenges={publicChallenges}
+          profilesById={profilesById}
           onClose={() => setPublicModalOpen(false)}
           onOpenAuth={onOpenAuth}
           onOpenWallet={onOpenWallet}
@@ -814,6 +1135,47 @@ export default function BasketWorkspace({
           onChallengeCancelled={handleRoomCancelled}
         />
       )}
+
+      {/* 2-step Host Launch Confirmation Modals (status === 'ready') */}
+      {showReadyModal && activeOnlineRoom && isHostOfActiveRoom && (
+        <BasketHostConfirmModal
+          room={activeOnlineRoom}
+          guestProfile={
+            activeOnlineRoom.guest_id ? profilesById[activeOnlineRoom.guest_id] ?? null : null
+          }
+          busy={readyActionBusy}
+          error={readyActionError}
+          onLaunch={() => void handleHostLaunchMatch()}
+          onCancel={() => void handleReadyCancel()}
+        />
+      )}
+
+      {showReadyModal && activeOnlineRoom && !isHostOfActiveRoom && (
+        <BasketPendingHostModal
+          room={activeOnlineRoom}
+          hostProfile={profilesById[activeOnlineRoom.host_id] ?? null}
+          busy={readyActionBusy}
+          error={readyActionError}
+          onCancel={() => void handleReadyCancel()}
+        />
+      )}
+
+      {/* Real-time Public Challenge Notification Popup (never shown to creator) */}
+      {isActiveTab &&
+        view === 'lobby' &&
+        !showReadyModal &&
+        !activeOnlineRoom &&
+        popupChallenge &&
+        popupChallenge.host_id !== myUserId && (
+          <BasketPublicChallengePopup
+            challenge={popupChallenge}
+            hostProfile={profilesById[popupChallenge.host_id] ?? null}
+            accepting={popupAccepting}
+            error={popupError}
+            onAccept={(challenge) => void handleAcceptPopup(challenge)}
+            onDismiss={handleDismissPopup}
+          />
+        )}
     </>
   );
 }

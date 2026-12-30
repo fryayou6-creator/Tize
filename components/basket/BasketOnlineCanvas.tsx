@@ -302,6 +302,7 @@ export default function BasketOnlineCanvas({
   const channelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(null);
   const onFinishMatchRef = useRef(onFinishMatch);
   const onScoreSnapshotRef = useRef(onScoreSnapshot);
+  const opponentNameRef = useRef(opponentName);
   const reportedRef = useRef(false);
 
   const [hud, setHud] = useState({
@@ -321,7 +322,8 @@ export default function BasketOnlineCanvas({
   useEffect(() => {
     onFinishMatchRef.current = onFinishMatch;
     onScoreSnapshotRef.current = onScoreSnapshot;
-  }, [onFinishMatch, onScoreSnapshot]);
+    opponentNameRef.current = opponentName;
+  }, [onFinishMatch, onScoreSnapshot, opponentName]);
 
   // Helper: guest pushes current input snapshot to host immediately
   const sendGuestInput = (overrides?: Partial<PlayerInputState>) => {
@@ -1433,12 +1435,13 @@ export default function BasketOnlineCanvas({
       ctx.textAlign = 'center';
       ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
       ctx.lineWidth = 3;
-      ctx.strokeText(isHost ? 'OU ↓' : `${opponentName.slice(0, 8)} ↓`, COURT.rightRimCenterX, COURT.backboardTopY - 12);
+      const oppShort = opponentNameRef.current.slice(0, 8);
+      ctx.strokeText(isHost ? 'OU ↓' : `${oppShort} ↓`, COURT.rightRimCenterX, COURT.backboardTopY - 12);
       ctx.fillStyle = '#fde047';
-      ctx.fillText(isHost ? 'OU ↓' : `${opponentName.slice(0, 8)} ↓`, COURT.rightRimCenterX, COURT.backboardTopY - 12);
-      ctx.strokeText(!isHost ? 'OU ↓' : `${opponentName.slice(0, 8)} ↓`, COURT.leftRimCenterX, COURT.backboardTopY - 12);
+      ctx.fillText(isHost ? 'OU ↓' : `${oppShort} ↓`, COURT.rightRimCenterX, COURT.backboardTopY - 12);
+      ctx.strokeText(!isHost ? 'OU ↓' : `${oppShort} ↓`, COURT.leftRimCenterX, COURT.backboardTopY - 12);
       ctx.fillStyle = '#e0f2fe';
-      ctx.fillText(!isHost ? 'OU ↓' : `${opponentName.slice(0, 8)} ↓`, COURT.leftRimCenterX, COURT.backboardTopY - 12);
+      ctx.fillText(!isHost ? 'OU ↓' : `${oppShort} ↓`, COURT.leftRimCenterX, COURT.backboardTopY - 12);
 
       drawCartoonActor(sim.host, true, sim.ball.owner === 'host');
       drawCartoonActor(sim.guest, false, sim.ball.owner === 'guest');
@@ -1541,7 +1544,7 @@ export default function BasketOnlineCanvas({
       cancelled = true;
       window.cancelAnimationFrame(rafId);
     };
-  }, [isActiveTab, isHost, isMatchOver, myRole, opponentName]);
+  }, [isActiveTab, isHost, isMatchOver, myRole]);
 
   const setDirInput = (dir: 'left' | 'right', active: boolean) => {
     if (localInputRef.current[dir] !== active) {

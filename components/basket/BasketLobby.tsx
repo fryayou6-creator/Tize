@@ -161,6 +161,8 @@ export default function BasketLobby({
             <p className="text-[11px] font-bold text-amber-400">
               {activeOnlineRoom.status === 'playing'
                 ? 'Match Basket an kous'
+                : activeOnlineRoom.status === 'ready'
+                ? 'Advèsè antre · Pare pou lanse'
                 : activeOnlineRoom.is_public
                 ? 'Defi piblik Basket ou an atant'
                 : `Chanm prive · Kòd ${activeOnlineRoom.code}`}

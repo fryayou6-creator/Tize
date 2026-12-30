@@ -24,6 +24,7 @@ export interface BasketMatchHistoryItem {
 
 export type BasketRoomStatus =
   | 'waiting'
+  | 'ready'
   | 'playing'
   | 'finished'
   | 'cancelled'
@@ -37,6 +38,8 @@ export interface BasketRoom {
   guest_id: string | null;
   host_username: string;
   guest_username: string | null;
+  host_avatar_url?: string | null;
+  guest_avatar_url?: string | null;
   is_public: boolean;
   is_free: boolean;
   stake: number;

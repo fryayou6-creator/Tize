@@ -196,6 +196,7 @@ function formatBasketMpError(message?: string): string {
 
 const VALID_ROOM_STATUSES: ReadonlySet<string> = new Set([
   'waiting',
+  'ready',
   'playing',
   'finished',
   'cancelled',
@@ -224,6 +225,8 @@ export function normalizeBasketRoomRow(raw: unknown): BasketRoom | null {
     guest_username: typeof r.guest_username === 'string' && r.guest_username.trim()
       ? r.guest_username
       : null,
+    host_avatar_url: typeof r.host_avatar_url === 'string' ? r.host_avatar_url : null,
+    guest_avatar_url: typeof r.guest_avatar_url === 'string' ? r.guest_avatar_url : null,
     is_public: Boolean(r.is_public),
     is_free: Boolean(r.is_free),
     stake: extractNumber(r.stake) ?? 0,
@@ -327,9 +330,39 @@ export async function joinBasketRoom(params: {
   };
 }
 
+export async function startBasketRoom(roomId: string): Promise<{
+  ok: boolean;
+  room?: BasketRoom;
+  error?: string;
+}> {
+  if (!supabase || !roomId) {
+    return { ok: false, error: 'Chanm Basket pa valid.' };
+  }
+
+  const { data, error } = await supabase.rpc('start_basket_room', {
+    p_room_id: roomId,
+  });
+
+  if (error) {
+    return { ok: false, error: formatBasketMpError(error.message) };
+  }
+
+  const rec = (data ?? {}) as Record<string, unknown>;
+  const room = normalizeBasketRoomRow(rec.room);
+  if (rec.ok !== true || !room) {
+    return {
+      ok: false,
+      error: typeof rec.error === 'string' ? rec.error : 'Pa kapab lanse match Basket la.',
+    };
+  }
+
+  return { ok: true, room };
+}
+
 export async function cancelBasketRoom(roomId: string): Promise<{
   ok: boolean;
   room?: BasketRoom;
+  guestLeft?: boolean;
   newBalance?: number;
   error?: string;
 }> {
@@ -356,6 +389,7 @@ export async function cancelBasketRoom(roomId: string): Promise<{
   return {
     ok: true,
     room: normalizeBasketRoomRow(rec.room) ?? undefined,
+    guestLeft: Boolean(rec.guest_left),
     newBalance: extractNumber(rec.new_balance),
   };
 }
@@ -496,13 +530,45 @@ export async function fetchMyActiveBasketRoom(userId: string): Promise<BasketRoo
     .from('basket_rooms')
     .select('*')
     .or(`host_id.eq.${userId},guest_id.eq.${userId}`)
-    .in('status', ['waiting', 'playing'])
+    .in('status', ['waiting', 'ready', 'playing'])
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
 
   if (error || !data) return null;
   return normalizeBasketRoomRow(data);
+}
+
+export interface BasketPlayerProfile {
+  id: string;
+  username: string;
+  avatar_url: string | null;
+}
+
+export async function fetchBasketProfilesByIds(
+  userIds: string[]
+): Promise<Record<string, BasketPlayerProfile>> {
+  if (!supabase || userIds.length === 0) return {};
+  const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return {};
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('id, username, avatar_url')
+    .in('id', uniqueIds);
+
+  if (error || !Array.isArray(data)) return {};
+  const map: Record<string, BasketPlayerProfile> = {};
+  for (const row of data) {
+    const r = row as Record<string, unknown>;
+    if (typeof r.id !== 'string') continue;
+    map[r.id] = {
+      id: r.id,
+      username: typeof r.username === 'string' && r.username.trim() ? r.username : 'Jwè Tizè',
+      avatar_url: typeof r.avatar_url === 'string' ? r.avatar_url : null,
+    };
+  }
+  return map;
 }
 
 export async function fetchMyBasketMatchHistory(
@@ -528,8 +594,14 @@ export async function fetchMyBasketMatchHistory(
   return items;
 }
 
+export interface BasketPublicRoomEvent {
+  eventType: 'INSERT' | 'UPDATE' | 'DELETE';
+  newRoom: BasketRoom | null;
+  oldId: string | null;
+}
+
 export function subscribeToPublicBasketChallenges(
-  onChange: () => void
+  onEvent: (event: BasketPublicRoomEvent) => void
 ): () => void {
   if (!supabase) return () => {};
   const client = supabase;
@@ -538,8 +610,19 @@ export function subscribeToPublicBasketChallenges(
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'basket_rooms' },
-      () => {
-        onChange();
+      (payload) => {
+        const eventType =
+          payload.eventType === 'INSERT' ||
+          payload.eventType === 'UPDATE' ||
+          payload.eventType === 'DELETE'
+            ? payload.eventType
+            : 'UPDATE';
+        const oldRec = payload.old as Record<string, unknown> | null;
+        onEvent({
+          eventType,
+          newRoom: normalizeBasketRoomRow(payload.new),
+          oldId: oldRec && typeof oldRec.id === 'string' ? oldRec.id : null,
+        });
       }
     )
     .subscribe();

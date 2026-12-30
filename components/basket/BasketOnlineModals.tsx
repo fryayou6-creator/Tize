@@ -8,6 +8,7 @@ import {
   Copy,
   KeyRound,
   Loader2,
+  Play,
   Plus,
   Radio,
   Trash2,
@@ -23,10 +24,12 @@ import {
   normalizeBasketRoomCode,
 } from '@/lib/basket';
 import {
+  BasketPlayerProfile,
   cancelBasketRoom,
   createBasketRoom,
   joinBasketRoom,
 } from '@/lib/basket-service';
+import PlayerAvatar from '../PlayerAvatar';
 import { formatHTG } from '@/lib/types';
 
 interface BasketPrivateRoomModalProps {
@@ -531,6 +534,7 @@ interface BasketPublicChallengeModalProps {
   myUserId: string | null;
   balance: number;
   challenges: BasketRoom[];
+  profilesById?: Record<string, BasketPlayerProfile>;
   onClose: () => void;
   onOpenAuth: () => void;
   onOpenWallet: (tab: 'deposit' | 'withdraw') => void;
@@ -544,6 +548,7 @@ export function BasketPublicChallengeModal({
   myUserId,
   balance,
   challenges,
+  profilesById = {},
   onClose,
   onOpenAuth,
   onOpenWallet,
@@ -751,6 +756,9 @@ export function BasketPublicChallengeModal({
                 {challenges.map((room) => {
                   const isMine = myUserId !== null && room.host_id === myUserId;
                   const rowBusy = busyId === room.id;
+                  const hostProfile = profilesById[room.host_id];
+                  const hostName = hostProfile?.username || room.host_username;
+                  const hostAvatar = hostProfile?.avatar_url ?? room.host_avatar_url ?? null;
                   return (
                     <div
                       key={room.id}
@@ -758,25 +766,33 @@ export function BasketPublicChallengeModal({
                         isMine ? 'border-amber-500/45' : 'border-white/[0.08]'
                       }`}
                     >
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-white truncate">
-                          {room.host_username}
-                          {isMine && (
-                            <span className="ml-1.5 text-[11px] font-semibold text-amber-400">
-                              (Ou)
-                            </span>
-                          )}
-                        </p>
-                        <p className="mt-0.5 text-xs text-[#a1a1aa]">
-                          Miz{' '}
-                          <strong className="font-mono text-white">
-                            {formatHTG(room.stake)}
-                          </strong>{' '}
-                          · Gany{' '}
-                          <strong className="font-mono text-emerald-400">
-                            {formatHTG(room.winner_payout)}
-                          </strong>
-                        </p>
+                      <div className="flex items-center gap-3 min-w-0">
+                        <PlayerAvatar
+                          username={hostName}
+                          avatarUrl={hostAvatar}
+                          size="md"
+                          ringClassName="border-amber-500/45"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-white truncate">
+                            {hostName}
+                            {isMine && (
+                              <span className="ml-1.5 text-[11px] font-semibold text-amber-400">
+                                (Ou)
+                              </span>
+                            )}
+                          </p>
+                          <p className="mt-0.5 text-xs text-[#a1a1aa]">
+                            Miz{' '}
+                            <strong className="font-mono text-white">
+                              {formatHTG(room.stake)}
+                            </strong>{' '}
+                            · Gany{' '}
+                            <strong className="font-mono text-emerald-400">
+                              {formatHTG(room.winner_payout)}
+                            </strong>
+                          </p>
+                        </div>
                       </div>
 
                       {isMine ? (
@@ -801,7 +817,7 @@ export function BasketPublicChallengeModal({
                           className="h-9 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0b0b0d] text-xs font-black transition inline-flex items-center gap-1.5 shrink-0"
                         >
                           {rowBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                          <span>Aksepte</span>
+                          <span>Antre</span>
                         </button>
                       )}
                     </div>
@@ -936,6 +952,319 @@ export function BasketPublicChallengeModal({
               )}
             </div>
           )}
+        </div>
+      </motion.div>
+    </div>
+  );
+}
+
+// =========================================================================
+// 1. Real-Time Public Challenge Notification Popup (Basket 1v1 · 90s)
+//    Never shown to the creator (filtered in BasketWorkspace).
+// =========================================================================
+interface BasketPublicChallengePopupProps {
+  challenge: BasketRoom;
+  hostProfile?: BasketPlayerProfile | null;
+  accepting: boolean;
+  error?: string;
+  onAccept: (challenge: BasketRoom) => void;
+  onDismiss: (roomId: string) => void;
+}
+
+export function BasketPublicChallengePopup({
+  challenge,
+  hostProfile,
+  accepting,
+  error,
+  onAccept,
+  onDismiss,
+}: BasketPublicChallengePopupProps) {
+  const creatorName = hostProfile?.username || challenge.host_username || 'Jwè Tizè';
+  const creatorAvatar = hostProfile?.avatar_url ?? challenge.host_avatar_url ?? null;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 24, scale: 0.96 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: 16, scale: 0.96 }}
+      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+      role="alertdialog"
+      aria-labelledby="basket-public-popup-title"
+      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:bottom-5 z-[55] sm:w-[360px] rounded-2xl bg-[#141418] border border-orange-500/65 p-4 shadow-2xl shadow-black/80"
+    >
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-orange-400">
+          <Radio className="h-3.5 w-3.5 animate-pulse" />
+          <span>Defi Piblik An Dirèk</span>
+        </span>
+        <span className="inline-flex items-center rounded-md bg-orange-500/15 border border-orange-500/40 px-2 py-0.5 text-[11px] font-bold text-amber-300">
+          Basket 1v1 (90s)
+        </span>
+      </div>
+
+      <div className="flex items-center gap-3 mb-3">
+        <PlayerAvatar
+          username={creatorName}
+          avatarUrl={creatorAvatar}
+          size="lg"
+          ringClassName="border-orange-500/75"
+        />
+        <div className="min-w-0 flex-1">
+          <p
+            id="basket-public-popup-title"
+            className="text-sm font-bold text-white truncate"
+          >
+            {creatorName}
+          </p>
+          <p className="text-xs text-[#a1a1aa] mt-0.5">
+            Miz:{' '}
+            <span className="font-mono font-bold text-white">
+              {formatHTG(challenge.stake)}
+            </span>
+          </p>
+          <p className="text-xs text-[#a1a1aa]">
+            Ganyan an ap pran (90%):{' '}
+            <span className="font-mono font-bold text-emerald-400">
+              {formatHTG(challenge.winner_payout)}
+            </span>
+          </p>
+          <p className="mt-1 text-xs font-semibold text-white">
+            Èske ou vle antre nan defi sa a?
+          </p>
+        </div>
+      </div>
+
+      {error && (
+        <div className="mb-3 flex items-start gap-2 rounded-lg bg-[#e50914]/15 border border-[#e50914]/40 p-2.5 text-xs text-white">
+          <AlertCircle className="h-3.5 w-3.5 text-[#ff6b72] shrink-0 mt-0.5" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          disabled={accepting}
+          onClick={() => onAccept(challenge)}
+          className="h-10 flex items-center justify-center gap-1.5 rounded-xl bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-[#0b0b0d] text-sm font-black transition"
+        >
+          {accepting ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <Check className="h-4 w-4" />
+          )}
+          <span>Antre</span>
+        </button>
+        <button
+          type="button"
+          disabled={accepting}
+          onClick={() => onDismiss(challenge.id)}
+          className="h-10 flex items-center justify-center gap-1.5 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/15 text-white text-sm font-semibold disabled:opacity-50 transition"
+        >
+          <X className="h-4 w-4" />
+          <span>Fèmen</span>
+        </button>
+      </div>
+    </motion.div>
+  );
+}
+
+// =========================================================================
+// 2. Guest Waiting Modal (status === 'ready') — waiting for Host launch
+// =========================================================================
+interface BasketPendingHostModalProps {
+  room: BasketRoom;
+  hostProfile?: BasketPlayerProfile | null;
+  busy: boolean;
+  error?: string;
+  onCancel: () => void;
+}
+
+export function BasketPendingHostModal({
+  room,
+  hostProfile,
+  busy,
+  error,
+  onCancel,
+}: BasketPendingHostModalProps) {
+  const hostName = hostProfile?.username || room.host_username || 'Kreyatè a';
+  const hostAvatar = hostProfile?.avatar_url ?? room.host_avatar_url ?? null;
+
+  return (
+    <div
+      className="fixed inset-0 z-[58] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="basket-pending-host-title"
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.94, y: 16 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+        className="w-full max-w-sm rounded-2xl bg-[#141418] border border-amber-400/45 p-6 text-center shadow-2xl space-y-5"
+      >
+        <div className="flex justify-center">
+          <PlayerAvatar
+            username={hostName}
+            avatarUrl={hostAvatar}
+            size="xl"
+            ringClassName="border-amber-400 ring-4 ring-amber-400/20"
+          />
+        </div>
+
+        <div className="space-y-2">
+          <div className="inline-flex items-center justify-center gap-2 text-xs font-bold uppercase tracking-wide text-amber-400">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <span>Basket 1v1 (90s) · An Atant</span>
+          </div>
+          <h2
+            id="basket-pending-host-title"
+            className="font-display text-lg font-extrabold text-white leading-snug"
+          >
+            Ap tann {hostName} lanse pati a...
+          </h2>
+          <p className="text-xs text-[#a1a1aa]">
+            {room.is_free ? (
+              <span className="font-semibold text-orange-400">Pati Prive Gratis (0 HTG)</span>
+            ) : (
+              <>
+                Miz:{' '}
+                <span className="font-mono font-bold text-white">
+                  {formatHTG(room.stake)}
+                </span>{' '}
+                · Gany (90%):{' '}
+                <span className="font-mono font-bold text-emerald-400">
+                  {formatHTG(room.winner_payout)}
+                </span>
+              </>
+            )}
+          </p>
+        </div>
+
+        {error && (
+          <div className="flex items-start gap-2 rounded-xl bg-[#e50914]/15 border border-[#e50914]/40 p-3 text-xs text-white text-left">
+            <AlertCircle className="h-4 w-4 text-[#ff6b72] shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onCancel}
+          className="w-full h-11 flex items-center justify-center gap-2 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/15 text-sm font-semibold text-[#a1a1aa] hover:text-white disabled:opacity-50 transition"
+        >
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <X className="h-4 w-4" />}
+          <span>{room.is_free ? 'Kite chanm lan' : `Anile & Ranbouse ${formatHTG(room.stake)}`}</span>
+        </button>
+      </motion.div>
+    </div>
+  );
+}
+
+// =========================================================================
+// 3. Host Launch Confirmation Modal (status === 'ready') — Host clicks Lanse
+// =========================================================================
+interface BasketHostConfirmModalProps {
+  room: BasketRoom;
+  guestProfile?: BasketPlayerProfile | null;
+  busy: boolean;
+  error?: string;
+  onLaunch: () => void;
+  onCancel: () => void;
+}
+
+export function BasketHostConfirmModal({
+  room,
+  guestProfile,
+  busy,
+  error,
+  onLaunch,
+  onCancel,
+}: BasketHostConfirmModalProps) {
+  const guestName = guestProfile?.username || room.guest_username || 'Advèsè';
+  const guestAvatar = guestProfile?.avatar_url ?? room.guest_avatar_url ?? null;
+
+  return (
+    <div
+      className="fixed inset-0 z-[58] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="basket-host-confirm-title"
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.94, y: 16 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+        className="w-full max-w-sm rounded-2xl bg-[#141418] border border-orange-500/55 p-6 text-center shadow-2xl space-y-5"
+      >
+        <div className="flex justify-center">
+          <PlayerAvatar
+            username={guestName}
+            avatarUrl={guestAvatar}
+            size="xl"
+            ringClassName="border-orange-400 ring-4 ring-orange-400/20"
+          />
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-xs font-bold uppercase tracking-wide text-orange-400">
+            Basket 1v1 (90s) · Pare pou Lanse
+          </p>
+          <h2
+            id="basket-host-confirm-title"
+            className="font-display text-lg font-extrabold text-white leading-snug"
+          >
+            {guestName} antre nan chanm ou a!
+          </h2>
+          <p className="text-xs text-[#a1a1aa]">
+            {room.is_free ? (
+              <span className="font-semibold text-orange-400">Pati Prive Gratis (0 HTG)</span>
+            ) : (
+              <>
+                Miz:{' '}
+                <span className="font-mono font-bold text-white">
+                  {formatHTG(room.stake)}
+                </span>{' '}
+                · Gany (90%):{' '}
+                <span className="font-mono font-bold text-emerald-400">
+                  {formatHTG(room.winner_payout)}
+                </span>
+              </>
+            )}
+          </p>
+        </div>
+
+        {error && (
+          <div className="flex items-start gap-2 rounded-xl bg-[#e50914]/15 border border-[#e50914]/40 p-3 text-xs text-white text-left">
+            <AlertCircle className="h-4 w-4 text-[#ff6b72] shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onCancel}
+            className="h-12 flex items-center justify-center gap-1.5 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/15 text-white text-sm font-semibold disabled:opacity-50 transition"
+          >
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <X className="h-4 w-4" />}
+            <span>Anile</span>
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onLaunch}
+            className="h-12 flex items-center justify-center gap-2 rounded-xl bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-[#0b0b0d] text-sm font-black transition active:scale-[0.98]"
+          >
+            {busy ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Play className="h-4 w-4 fill-current" />
+            )}
+            <span>Lanse</span>
+          </button>
         </div>
       </motion.div>
     </div>
