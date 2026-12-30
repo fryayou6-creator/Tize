@@ -7,8 +7,10 @@ import {
   applyLocalPlay,
   chooseBestBotDominoMove,
   createLocalDominoRound,
+  DominoMatchHistoryItem,
   DominoMode,
   DominoRoom,
+  dominoRoomToHistoryItem,
   DominoSide,
   DominoTile,
   hasAnyLegalMove,
@@ -63,6 +65,10 @@ interface DominoWorkspaceProps {
   profile: UserProfile | null;
   balance: number;
   isActiveTab: boolean;
+  dominoHistory?: DominoMatchHistoryItem[];
+  onOpenHistory?: () => void;
+  onRecordDominoHistory?: (item: DominoMatchHistoryItem) => void;
+  onOnlineMatchEnded?: () => void;
   onOpenAuth: () => void;
   onOpenWallet: (tab: 'deposit' | 'withdraw') => void;
   onRefreshProfile: () => Promise<void> | void;
@@ -74,6 +80,10 @@ export default function DominoWorkspace({
   profile,
   balance,
   isActiveTab,
+  dominoHistory = [],
+  onOpenHistory,
+  onRecordDominoHistory,
+  onOnlineMatchEnded,
   onOpenAuth,
   onOpenWallet,
   onRefreshProfile,
@@ -120,9 +130,13 @@ export default function DominoWorkspace({
 
   const profileRef = useRef<UserProfile | null>(profile);
   const onRefreshProfileRef = useRef(onRefreshProfile);
+  const onRecordDominoHistoryRef = useRef(onRecordDominoHistory);
+  const onOnlineMatchEndedRef = useRef(onOnlineMatchEnded);
   const onToastErrorRef = useRef(onToastError);
   const viewRef = useRef(view);
   const lastFinishedRoomIdRef = useRef<string | null>(null);
+  const lastRecordedLocalBotRef = useRef<string | null>(null);
+  const localMatchSessionRef = useRef<number>(0);
   const claimingRef = useRef<string | null>(null);
   const activeRoomRef = useRef<DominoRoom | null>(activeRoom);
   const pendingConfirmRef = useRef<PendingDominoConfirm | null>(pendingConfirm);
@@ -171,6 +185,14 @@ export default function DominoWorkspace({
   useEffect(() => {
     viewRef.current = view;
   }, [view]);
+
+  useEffect(() => {
+    onRecordDominoHistoryRef.current = onRecordDominoHistory;
+  }, [onRecordDominoHistory]);
+
+  useEffect(() => {
+    onOnlineMatchEndedRef.current = onOnlineMatchEnded;
+  }, [onOnlineMatchEnded]);
 
   // Load usernames & avatar_url from public.profiles for visible Domino challenge hosts & confirmation opponent
   const challengeHostIdsKey = Array.from(
@@ -350,6 +372,14 @@ export default function DominoWorkspace({
           setConfirmBusy(false);
           setConfirmError('');
         }
+        const currProfile = profileRef.current;
+        if (currProfile) {
+          const histItem = dominoRoomToHistoryItem(room, currProfile.id);
+          if (histItem) {
+            onRecordDominoHistoryRef.current?.(histItem);
+          }
+        }
+        onOnlineMatchEndedRef.current?.();
         void onRefreshProfileRef.current();
       }
     },
@@ -854,8 +884,61 @@ export default function DominoWorkspace({
     return () => window.clearTimeout(timerId);
   }, [view, localStatus, localTurn, localTurnStartedAt]);
 
+  // Record finished local Bot Domino matches once into Domino history
+  const localMatchStatus = localMatch?.status ?? null;
+  const localMatchMode = localMatch?.mode ?? 'block';
+  const localMatchWinner = localMatch?.matchWinner ?? null;
+  const localHostScore = localMatch?.hostScore ?? 0;
+  const localGuestScore = localMatch?.guestScore ?? 0;
+  const localRoundsToWin = localMatch?.roundsToWin ?? 2;
+
+  useEffect(() => {
+    if (view !== 'bot') return;
+    if (localMatchStatus !== 'finished' && localMatchStatus !== 'draw') return;
+    const sessionId = localMatchSessionRef.current;
+    const dedupeKey = `bot-${sessionId}`;
+    if (lastRecordedLocalBotRef.current === dedupeKey) return;
+    lastRecordedLocalBotRef.current = dedupeKey;
+
+    const result: 'win' | 'loss' | 'draw' =
+      localMatchWinner === 'player'
+        ? 'win'
+        : localMatchWinner === 'bot'
+        ? 'loss'
+        : 'draw';
+
+    const item: DominoMatchHistoryItem = {
+      id: `${dedupeKey}-${Date.now()}`,
+      date: new Date().toISOString(),
+      source: 'bot',
+      mode: localMatchMode,
+      myScore: localHostScore,
+      opponentScore: localGuestScore,
+      roundsToWin: localRoundsToWin,
+      result,
+      opponentName: 'Bot Domino',
+      stake: 0,
+      netChange: 0,
+    };
+
+    const rafId = window.requestAnimationFrame(() => {
+      onRecordDominoHistoryRef.current?.(item);
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [
+    view,
+    localMatchStatus,
+    localMatchMode,
+    localMatchWinner,
+    localHostScore,
+    localGuestScore,
+    localRoundsToWin,
+  ]);
+
   // Local Bot Actions
   const handleStartBotMatch = useCallback((mode: DominoMode) => {
+    localMatchSessionRef.current += 1;
+    lastRecordedLocalBotRef.current = null;
     setActionError('');
     setLocalMatch(createLocalDominoRound(mode));
     setView('bot');
@@ -1501,6 +1584,8 @@ export default function DominoWorkspace({
         onIgnoreChallenge={handleIgnoreChallenge}
         onRefreshChallenges={handleManualRefreshChallenges}
         onOpenWallet={onOpenWallet}
+        dominoHistory={dominoHistory}
+        onOpenHistory={onOpenHistory}
       />
 
       {privateModalState.open && (

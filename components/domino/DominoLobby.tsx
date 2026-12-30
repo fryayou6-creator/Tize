@@ -15,6 +15,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import {
+  DominoMatchHistoryItem,
   DominoMode,
   DominoRoom,
   formatDominoModeLabel,
@@ -39,6 +40,8 @@ interface DominoLobbyProps {
   onIgnoreChallenge: (roomId: string) => void;
   onRefreshChallenges: () => Promise<void>;
   onOpenWallet: (tab: 'deposit' | 'withdraw') => void;
+  dominoHistory?: DominoMatchHistoryItem[];
+  onOpenHistory?: () => void;
 }
 
 const DOMINO_MODES: DominoMode[] = ['block', 'draw'];
@@ -59,8 +62,13 @@ export default function DominoLobby({
   onIgnoreChallenge,
   onRefreshChallenges,
   onOpenWallet,
+  dominoHistory = [],
+  onOpenHistory,
 }: DominoLobbyProps) {
   const [selectedBotMode, setSelectedBotMode] = useState<DominoMode>('block');
+  const totalMatches = dominoHistory.length;
+  const totalWins = dominoHistory.filter((item) => item.result === 'win').length;
+  const netProfit = dominoHistory.reduce((sum, item) => sum + item.netChange, 0);
 
   return (
     <main className="mx-auto w-full max-w-6xl px-4 sm:px-6 py-6 sm:py-10 pb-14">
@@ -448,6 +456,49 @@ export default function DominoLobby({
               );
             })}
           </div>
+        )}
+      </section>
+
+      {/* Clean unboxed Domino Stats Strip matching Gomoku */}
+      <section className="mt-8 pt-6 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-6 text-sm">
+        <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
+          <div>
+            <p className="text-xs text-[#a1a1aa]">Pati jwe</p>
+            <p className="font-mono tabular-nums text-xl font-bold text-white">
+              {totalMatches}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-[#a1a1aa]">Viktwa kont bot / enliy</p>
+            <p className="font-mono tabular-nums text-xl font-bold text-white">
+              {totalWins}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-[#a1a1aa]">Bilan HTG</p>
+            <p
+              className={`font-mono tabular-nums text-xl font-bold ${
+                netProfit > 0
+                  ? 'text-emerald-400'
+                  : netProfit < 0
+                  ? 'text-[#e50914]'
+                  : 'text-white'
+              }`}
+            >
+              {netProfit > 0 ? '+' : ''}
+              {formatHTG(netProfit)}
+            </p>
+          </div>
+        </div>
+
+        {onOpenHistory && (
+          <button
+            type="button"
+            onClick={onOpenHistory}
+            className="text-sm font-semibold text-emerald-400 hover:text-emerald-300 underline underline-offset-4 transition whitespace-nowrap"
+          >
+            Wè tout istwa pati yo
+          </button>
         )}
       </section>
     </main>

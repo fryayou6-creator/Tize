@@ -27,14 +27,21 @@ import {
 } from '@/lib/sound';
 import {
   loadBalance,
+  loadDominoHistory,
   loadHistory,
   loadPreferences,
   loadWalletRequests,
   saveBalance,
+  saveDominoHistory,
   saveHistory,
   savePreferences,
   saveWalletRequests,
 } from '@/lib/storage';
+import {
+  DominoMatchHistoryItem,
+  dominoRoomToHistoryItem,
+} from '@/lib/domino';
+import { fetchMyDominoMatchHistory } from '@/lib/domino-service';
 import { supabase } from '@/lib/supabase';
 import { useTurnTimer } from '@/hooks/useTurnTimer';
 import {
@@ -112,6 +119,8 @@ export default function TizeApp() {
   const [hydrated, setHydrated] = useState(false);
   const [localBalance, setLocalBalance] = useState<number>(INITIAL_BALANCE);
   const [history, setHistory] = useState<MatchHistoryItem[]>([]);
+  const [localDominoHistory, setLocalDominoHistory] = useState<DominoMatchHistoryItem[]>([]);
+  const [remoteDominoHistory, setRemoteDominoHistory] = useState<DominoMatchHistoryItem[]>([]);
   const [localRequests, setLocalRequests] = useState<WalletRequest[]>([]);
   const [prefs, setPrefs] = useState<AppPreferences>({
     notebookTheme: 'paper',
@@ -334,6 +343,7 @@ export default function TizeApp() {
     const id = window.requestAnimationFrame(() => {
       setLocalBalance(loadBalance());
       setHistory(loadHistory());
+      setLocalDominoHistory(loadDominoHistory());
       setLocalRequests(loadWalletRequests());
       setPrefs(loadPreferences());
       setHydrated(true);
@@ -426,6 +436,24 @@ export default function TizeApp() {
     });
   }, [signedInProfileId]);
 
+  useEffect(() => {
+    if (!signedInProfileId) return;
+    if (activeGameTab !== 'domino' && !showHistory) return;
+    let cancelled = false;
+    void fetchMyDominoMatchHistory(signedInProfileId).then((rooms) => {
+      if (cancelled || rooms === null) return;
+      const mapped: DominoMatchHistoryItem[] = [];
+      for (const room of rooms) {
+        const item = dominoRoomToHistoryItem(room, signedInProfileId);
+        if (item) mapped.push(item);
+      }
+      setRemoteDominoHistory(mapped);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [signedInProfileId, activeGameTab, showHistory]);
+
   // Persist local state to localStorage after hydration
   useEffect(() => {
     if (!hydrated) return;
@@ -436,6 +464,48 @@ export default function TizeApp() {
     if (!hydrated) return;
     saveHistory(history);
   }, [history, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveDominoHistory(localDominoHistory);
+  }, [localDominoHistory, hydrated]);
+
+  const refreshDominoHistory = useCallback(async (userId: string) => {
+    const rooms = await fetchMyDominoMatchHistory(userId);
+    if (rooms === null) return;
+    const mapped: DominoMatchHistoryItem[] = [];
+    for (const room of rooms) {
+      const item = dominoRoomToHistoryItem(room, userId);
+      if (item) mapped.push(item);
+    }
+    setRemoteDominoHistory(mapped);
+  }, []);
+
+  const handleRecordDominoHistory = useCallback((item: DominoMatchHistoryItem) => {
+    if (item.source === 'online') {
+      setRemoteDominoHistory((prev) => {
+        if (prev.some((x) => x.id === item.id)) return prev;
+        return [item, ...prev].slice(0, 100);
+      });
+      return;
+    }
+    setLocalDominoHistory((prev) => {
+      if (prev.some((x) => x.id === item.id)) return prev;
+      return [item, ...prev].slice(0, 100);
+    });
+  }, []);
+
+  const dominoHistory: DominoMatchHistoryItem[] = (() => {
+    const seen = new Set<string>();
+    const merged: DominoMatchHistoryItem[] = [];
+    for (const item of [...remoteDominoHistory, ...localDominoHistory]) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      merged.push(item);
+    }
+    merged.sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
+    return merged;
+  })();
 
   useEffect(() => {
     if (!hydrated) return;
@@ -2538,6 +2608,13 @@ export default function TizeApp() {
               profile={profile}
               balance={displayBalance}
               isActiveTab={activeGameTab === 'domino'}
+              dominoHistory={dominoHistory}
+              onOpenHistory={() => setShowHistory(true)}
+              onRecordDominoHistory={handleRecordDominoHistory}
+              onOnlineMatchEnded={() => {
+                const curr = profileRef.current;
+                if (curr) void refreshDominoHistory(curr.id);
+              }}
               onOpenAuth={() => setShowAuth(true)}
               onOpenWallet={(tab) => {
                 if (!requireAuth('Konekte oswa kreye yon kont pou fè depo oswa retrè.')) return;
@@ -2812,8 +2889,11 @@ export default function TizeApp() {
       {showHistory && (
         <HistoryModal
           history={history}
+          dominoHistory={dominoHistory}
+          initialTab={activeGameTab}
           onClose={() => setShowHistory(false)}
           onClearHistory={() => setHistory([])}
+          onClearDominoHistory={() => setLocalDominoHistory([])}
         />
       )}
 

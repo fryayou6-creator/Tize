@@ -1,5 +1,6 @@
 'use client';
 
+import { DominoMatchHistoryItem } from './domino';
 import {
   AppPreferences,
   INITIAL_BALANCE,
@@ -10,6 +11,7 @@ import {
 const KEYS = {
   balance: 'tize_wallet_balance_v1',
   history: 'tize_match_history_v1',
+  dominoHistory: 'tize_domino_history_v1',
   requests: 'tize_wallet_requests_v1',
   prefs: 'tize_preferences_v1',
 } as const;
@@ -51,6 +53,30 @@ export function saveHistory(items: MatchHistoryItem[]): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(KEYS.history, JSON.stringify(items.slice(0, 100)));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadDominoHistory(): DominoMatchHistoryItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(KEYS.dominoHistory);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveDominoHistory(items: DominoMatchHistoryItem[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      KEYS.dominoHistory,
+      JSON.stringify(items.slice(0, 100))
+    );
   } catch {
     // ignore
   }

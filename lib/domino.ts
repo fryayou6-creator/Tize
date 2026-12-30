@@ -103,6 +103,77 @@ export function isDominoRoomEnded(status: DominoRoomStatus | null | undefined): 
   );
 }
 
+export interface DominoMatchHistoryItem {
+  id: string;
+  date: string;
+  source: 'bot' | 'online';
+  mode: DominoMode;
+  myScore: number;
+  opponentScore: number;
+  roundsToWin: number;
+  result: 'win' | 'loss' | 'draw';
+  opponentName: string;
+  stake: number;
+  netChange: number;
+  roomCode?: string;
+  reason?: string | null;
+}
+
+export function dominoRoomToHistoryItem(
+  room: DominoRoom,
+  userId: string
+): DominoMatchHistoryItem | null {
+  if (
+    room.status !== 'finished' &&
+    room.status !== 'forfeited' &&
+    room.status !== 'draw'
+  ) {
+    return null;
+  }
+
+  const isHost = room.host_id === userId;
+  const myScore = isHost ? room.host_score : room.guest_score;
+  const opponentScore = isHost ? room.guest_score : room.host_score;
+  const opponentName = isHost
+    ? room.guest_username || 'Advèsè'
+    : room.host_username || 'Advèsè';
+
+  const result: 'win' | 'loss' | 'draw' =
+    room.status === 'draw'
+      ? 'draw'
+      : room.winner_id === userId
+      ? 'win'
+      : 'loss';
+
+  const stake = room.is_free ? 0 : Math.max(0, room.stake);
+  const netChange =
+    stake === 0 || result === 'draw'
+      ? 0
+      : result === 'win'
+      ? (room.winner_payout > 0 ? room.winner_payout : Math.round(stake * 2 * 0.9)) - stake
+      : -stake;
+
+  return {
+    id: `online-${room.id}`,
+    date:
+      room.finished_at ||
+      room.updated_at ||
+      room.created_at ||
+      new Date().toISOString(),
+    source: 'online',
+    mode: room.mode,
+    myScore,
+    opponentScore,
+    roundsToWin: room.rounds_to_win || 2,
+    result,
+    opponentName,
+    stake,
+    netChange,
+    roomCode: room.code || undefined,
+    reason: room.ended_reason ?? (room.status === 'forfeited' ? 'forfeit' : null),
+  };
+}
+
 export interface LocalDominoState {
   mode: DominoMode;
   roundNumber: number;

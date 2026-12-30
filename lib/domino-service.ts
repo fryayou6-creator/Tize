@@ -438,6 +438,34 @@ export async function fetchMyActiveDominoRoom(
   }
 }
 
+export async function fetchMyDominoMatchHistory(
+  userId: string
+): Promise<DominoRoom[] | null> {
+  if (!supabase || !userId) return null;
+
+  try {
+    const { data, error } = await supabase
+      .from('domino_rooms')
+      .select('*')
+      .or(`host_id.eq.${userId},guest_id.eq.${userId}`)
+      .in('status', ['finished', 'forfeited', 'draw'])
+      .order('updated_at', { ascending: false })
+      .limit(50);
+
+    if (error) {
+      console.warn('[Tizè Domino fetchMyDominoMatchHistory] Erè:', error.message);
+      return null;
+    }
+
+    if (!Array.isArray(data)) return [];
+    return data.map((row) =>
+      normalizeDominoRoomRow(row as Record<string, unknown>)
+    );
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchDominoHand(
   roomId: string,
   userId: string
