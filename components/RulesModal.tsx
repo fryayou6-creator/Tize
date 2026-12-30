@@ -101,8 +101,10 @@ export default function RulesModal({
                     pran rebon.
                   </li>
                   <li>
-                    Bouton <strong className="text-orange-400">Tire / Vòlè</strong> a dwat pou voye
-                    boul la nan panyen an (oswa eseye vòlè boul la si Bot la kenbe l).
+                    Bouton <strong className="text-orange-400">Tire / Vòlè</strong>: kenbe li pou
+                    chaje fòs tir la sou mèt la, epi lage nan <strong className="text-emerald-400">zòn vèt la</strong>{' '}
+                    (distans, wotè sote ak liy 3 pts chanje presizyon an). Si Bot la gen boul la,
+                    peze l pou eseye vòlè l.
                   </li>
                 </ul>
               </div>

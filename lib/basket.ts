@@ -39,7 +39,8 @@ export interface BasketDifficultyConfig {
   botSpeed: number;
   botJumpChance: number;
   botReactionSec: number;
-  botShotError: number;
+  /** How far off (in normalized power units) the bot can release from the ideal shot power */
+  botPowerError: number;
   botThreePtChance: number;
   botStealRange: number;
 }
@@ -47,32 +48,32 @@ export interface BasketDifficultyConfig {
 export const BASKET_DIFFICULTIES: Record<BasketDifficulty, BasketDifficultyConfig> = {
   easy: {
     label: 'Fasil',
-    description: 'Bot pi dousman, bon pou pratike tire.',
+    description: 'Bot pi dousman, li rate souvan — bon pou pratike.',
     botSpeed: 138,
     botJumpChance: 0.25,
     botReactionSec: 0.42,
-    botShotError: 0.145,
-    botThreePtChance: 0.25,
-    botStealRange: 30,
+    botPowerError: 0.16,
+    botThreePtChance: 0.28,
+    botStealRange: 28,
   },
   medium: {
     label: 'Mwayen',
-    description: 'Bot balanse nan defans ak atake.',
-    botSpeed: 182,
-    botJumpChance: 0.55,
+    description: 'Bot balanse nan defans, rebon ak atake.',
+    botSpeed: 184,
+    botJumpChance: 0.56,
     botReactionSec: 0.22,
-    botShotError: 0.085,
+    botPowerError: 0.095,
     botThreePtChance: 0.42,
-    botStealRange: 35,
+    botStealRange: 34,
   },
   hard: {
     label: 'Difisil',
-    description: 'Bot rapid, li bloke byen epi li presi.',
-    botSpeed: 222,
+    description: 'Bot rapid, li bloke byen epi tir li presi.',
+    botSpeed: 224,
     botJumpChance: 0.85,
-    botReactionSec: 0.1,
-    botShotError: 0.04,
-    botThreePtChance: 0.52,
+    botReactionSec: 0.11,
+    botPowerError: 0.052,
+    botThreePtChance: 0.5,
     botStealRange: 40,
   },
 };
@@ -81,7 +82,7 @@ export const BASKET_DIFFICULTIES: Record<BasketDifficulty, BasketDifficultyConfi
 export const COURT = {
   width: 420,
   height: 540,
-  floorY: 486,
+  floorY: 472,
   leftWallX: 16,
   rightWallX: 404,
   centerX: 210,
@@ -92,71 +93,131 @@ export const COURT = {
 
   // Physics
   gravityPlayer: 1220,
-  gravityBall: 760,
-  playerSpeed: 215,
-  playerJumpVy: -510,
+  gravityBall: 820,
+  playerSpeed: 212,
+  playerJumpVy: -520,
   playerRadius: 18,
-  playerHeight: 54,
+  playerHeight: 62,
   ballRadius: 12,
 
   // Hoops (Player defends LEFT hoop & shoots at RIGHT hoop)
-  rimY: 256,
-  rimRadius: 5,
-  rimOpening: 46, // generous arcade opening width
-  backboardTopY: 196,
-  backboardBottomY: 274,
+  rimY: 248,
+  rimRadius: 4.5,
+  rimOpening: 44, // tight enough that bad angles clang off the rims
+  backboardTopY: 184,
+  backboardBottomY: 266,
   backboardWidth: 8,
 
   // Left hoop (Bot scores here)
-  leftBackboardX: 22,
-  leftRimInnerX: 30,
-  leftRimOuterX: 76,
-  leftRimCenterX: 53,
+  leftBackboardX: 26,
+  leftRimInnerX: 34,
+  leftRimOuterX: 78,
+  leftRimCenterX: 56,
 
   // Right hoop (Player scores here)
-  rightBackboardX: 398,
-  rightRimInnerX: 390,
-  rightRimOuterX: 344,
-  rightRimCenterX: 367,
+  rightBackboardX: 394,
+  rightRimInnerX: 386,
+  rightRimOuterX: 342,
+  rightRimCenterX: 364,
 
-  // 3-point threshold lines (shooting from behind opponent's half / your own line)
-  // Player shoots right: x <= 185 counts as 3 pts
-  playerThreePtMaxX: 185,
-  // Bot shoots left: x >= 235 counts as 3 pts
-  botThreePtMinX: 235,
+  // 3-point threshold lines
+  // Player shoots right: x <= 184 counts as 3 pts
+  playerThreePtMaxX: 184,
+  // Bot shoots left: x >= 236 counts as 3 pts
+  botThreePtMinX: 236,
 } as const;
 
 /**
- * Computes a clean parabolic velocity vector from (startX, startY) so the ball
- * passes directly through (targetX, targetY) with a pleasing high arc.
+ * Real ballistic shot calculation driven by:
+ * - horizontal distance to the target rim
+ * - shooter release height (jumping elevates release & flattens the required arc)
+ * - power (0..1 from holding the Shoot button / charge meter)
+ *
+ * Returns the exact launch velocity with NO aim-assist or hoop magnetism.
  */
-export function computeArcShotVelocity(
+export interface ShotSpec {
+  vx: number;
+  vy: number;
+  /** The normalized charge value (0.15..0.92) that would drop closest to center rim */
+  sweetSpot: number;
+  /** Half-width of the sweet spot indicator band (tighter on 3-pointers) */
+  sweetSpotHalfWidth: number;
+  isThree: boolean;
+}
+
+export function computeIdealShotTime(dist: number, isThree: boolean): number {
+  // Further shots need a taller, longer hang-time arc
+  return Math.max(0.56, Math.min(1.16, 0.44 + dist * (isThree ? 0.00215 : 0.00192)));
+}
+
+export function computeShotSweetSpot(
+  startX: number,
+  targetX: number,
+  isThree: boolean,
+  isAirborne: boolean
+): { sweetSpot: number; sweetSpotHalfWidth: number } {
+  const dist = Math.abs(targetX - startX);
+  // Ideal power rises cleanly with distance so close shots take a gentle tap
+  // and deep 3-pointers require a confident hold!
+  const raw = 0.24 + (dist / 360) * 0.62 - (isAirborne ? 0.035 : 0);
+  const sweetSpot = Math.max(0.22, Math.min(0.86, raw));
+  // 3-pointers demand tighter release timing
+  const sweetSpotHalfWidth = isThree
+    ? isAirborne
+      ? 0.075
+      : 0.06
+    : isAirborne
+    ? 0.105
+    : 0.09;
+  return { sweetSpot, sweetSpotHalfWidth };
+}
+
+export function computeBallisticShotFromCharge(
   startX: number,
   startY: number,
   targetX: number,
   targetY: number,
+  power: number,
   gravity: number,
-  errorFactor: number
-): { vx: number; vy: number } {
+  isThree: boolean,
+  isAirborne: boolean
+): ShotSpec {
   const dx = targetX - startX;
   const dist = Math.abs(dx);
+  const dir = dx >= 0 ? 1 : -1;
 
-  // Choose apex height noticeably above both rim and shooter for clean swish entry
-  const apexOffset = Math.min(138, Math.max(66, dist * 0.36 + 26));
-  const apexY = Math.min(startY, targetY) - apexOffset;
+  const { sweetSpot, sweetSpotHalfWidth } = computeShotSweetSpot(
+    startX,
+    targetX,
+    isThree,
+    isAirborne
+  );
 
-  const heightUp = Math.max(20, startY - apexY);
-  const heightDown = Math.max(20, targetY - apexY);
+  // Exact physics baseline that would arrive at (targetX, targetY)
+  const flightT = computeIdealShotTime(dist, isThree);
+  const idealVx = dx / flightT;
+  const idealVy = (targetY - startY - 0.5 * gravity * flightT * flightT) / flightT;
 
-  const tUp = Math.sqrt((2 * heightUp) / gravity);
-  const tDown = Math.sqrt((2 * heightDown) / gravity);
-  const totalT = Math.max(0.45, tUp + tDown);
+  // Power delta: negative = too weak (short), positive = too strong (long/hard off backboard)
+  const delta = power - sweetSpot;
 
-  const jitter = (Math.random() * 2 - 1) * errorFactor;
-  const vx = (dx / totalT) * (1 + jitter);
-  const vy = -gravity * tUp * (1 + jitter * 0.45);
+  // Scale horizontal velocity and arc directly by the player's actual power!
+  // Too weak -> ball drops short in front of the rim.
+  // Too strong -> ball overshoots and slams backboard or flies over.
+  const vxScale = Math.max(0.42, Math.min(1.55, 1 + delta * (isThree ? 0.96 : 0.85)));
+  const vyScale = Math.max(0.62, Math.min(1.38, 1 + delta * (isThree ? 0.52 : 0.42)));
 
-  return { vx, vy };
+  // Slight horizontal wobble only when shooting a deep 3pt while flat-footed
+  const vx = idealVx * vxScale + dir * delta * (isThree ? 38 : 22);
+  const vy = idealVy * vyScale;
+
+  return {
+    vx,
+    vy,
+    sweetSpot,
+    sweetSpotHalfWidth,
+    isThree,
+  };
 }
 
 export function createBasketHistoryId(): string {

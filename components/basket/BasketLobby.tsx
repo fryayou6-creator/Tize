@@ -111,40 +111,47 @@ export default function BasketLobby({
             transition={{ duration: 0.28, delay: 0.05 }}
             className="rounded-2xl border border-orange-500/25 bg-[#141418] overflow-hidden shadow-2xl"
           >
-            <div className="relative h-52 sm:h-60 bg-gradient-to-b from-[#121015] via-[#1c1411] to-[#6d3e17] overflow-hidden">
-              {/* Arena spotlight */}
-              <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_30%,rgba(245,158,11,0.22),transparent_65%)]" />
+            <div className="relative h-52 sm:h-60 bg-gradient-to-b from-[#0ea5e9] via-[#7dd3fc] to-[#fdba74] overflow-hidden">
+              {/* Soft daylight sun */}
+              <div className="absolute right-10 top-6 h-16 w-16 rounded-full bg-amber-100/80 blur-[1px]" />
 
               {/* Scoreboard teaser */}
-              <div className="absolute top-4 left-1/2 -translate-x-1/2 flex items-center gap-4 rounded-xl bg-[#0b0b0d]/85 border border-white/10 px-4 py-2 backdrop-blur-sm">
+              <div className="absolute top-4 left-1/2 -translate-x-1/2 flex items-center gap-4 rounded-xl bg-[#0f172a]/82 border border-white/15 px-4 py-2 backdrop-blur-sm">
                 <div className="text-center">
                   <p className="text-[10px] font-semibold text-orange-400">OU</p>
                   <p className="font-mono tabular-nums text-lg font-black text-white">12</p>
                 </div>
-                <div className="px-2.5 py-0.5 rounded bg-amber-500/15 text-amber-300 font-mono tabular-nums text-xs font-bold">
+                <div className="px-2.5 py-0.5 rounded bg-amber-400/20 text-amber-300 font-mono tabular-nums text-xs font-bold">
                   0:42
                 </div>
                 <div className="text-center">
-                  <p className="text-[10px] font-semibold text-[#a1a1aa]">BOT</p>
+                  <p className="text-[10px] font-semibold text-sky-400">BOT</p>
                   <p className="font-mono tabular-nums text-lg font-black text-white">10</p>
                 </div>
               </div>
 
               {/* Left Hoop */}
-              <div className="absolute left-3 bottom-16 h-16 w-1.5 bg-slate-300 rounded-sm" />
-              <div className="absolute left-[18px] bottom-[88px] h-1.5 w-8 bg-slate-400 rounded-full" />
+              <div className="absolute left-3 bottom-14 h-20 w-2 bg-white border border-slate-900 rounded-sm" />
+              <div className="absolute left-[20px] bottom-[96px] h-1.5 w-9 bg-blue-500 border border-slate-900 rounded-full" />
 
-              {/* Right Hoop (Orange Target) */}
-              <div className="absolute right-3 bottom-16 h-16 w-1.5 bg-white rounded-sm" />
-              <div className="absolute right-[18px] bottom-[88px] h-1.5 w-8 bg-orange-500 rounded-full" />
+              {/* Right Hoop */}
+              <div className="absolute right-3 bottom-14 h-20 w-2 bg-white border border-slate-900 rounded-sm" />
+              <div className="absolute right-[20px] bottom-[96px] h-1.5 w-9 bg-red-500 border border-slate-900 rounded-full" />
 
-              {/* Floating basketball arc */}
-              <div className="absolute right-24 top-[78px] h-7 w-7 rounded-full bg-gradient-to-br from-orange-300 via-orange-500 to-orange-900 border border-orange-950 shadow-lg shadow-orange-950/60" />
+              {/* Dotted shot arc hint */}
+              <div className="absolute left-28 top-[98px] h-2 w-2 rounded-full bg-white/85" />
+              <div className="absolute left-36 top-[80px] h-2 w-2 rounded-full bg-white/85" />
+              <div className="absolute left-44 top-[72px] h-2 w-2 rounded-full bg-white/85" />
 
-              {/* Hardwood floor strip */}
-              <div className="absolute inset-x-0 bottom-0 h-12 border-t-2 border-white/70 bg-gradient-to-b from-[#9a5b25] to-[#563012]">
-                <div className="mx-auto h-full w-px bg-white/40" />
-                <span className="absolute left-8 top-3 font-mono text-[10px] font-bold text-amber-300">
+              {/* Floating basketball */}
+              <div className="absolute right-24 top-[70px] h-7 w-7 rounded-full bg-gradient-to-br from-orange-200 via-orange-500 to-orange-800 border-2 border-stone-950 shadow-lg" />
+
+              {/* Hardwood streetball deck */}
+              <div className="absolute inset-x-0 bottom-0 h-12 border-t-2 border-white bg-gradient-to-b from-[#c27a3a] to-[#6f3812]">
+                <div className="absolute left-0 inset-y-0 w-16 bg-blue-600/35" />
+                <div className="absolute right-0 inset-y-0 w-16 bg-orange-600/40" />
+                <div className="mx-auto h-full w-0.5 bg-white/75" />
+                <span className="absolute left-20 top-3 font-sans text-[10px] font-black text-amber-200 drop-shadow">
                   3 PTS ←
                 </span>
               </div>
