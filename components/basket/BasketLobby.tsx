@@ -9,6 +9,7 @@ import {
   Crown,
   Globe,
   History,
+  KeyRound,
   Loader2,
   Play,
   Radio,
@@ -19,6 +20,7 @@ import {
   BASKET_MIN_BET,
   BASKET_PRESET_BETS,
   BasketMatchHistoryItem,
+  BasketRoom,
 } from '@/lib/basket';
 import { formatHTG } from '@/lib/types';
 
@@ -28,8 +30,14 @@ interface BasketLobbyProps {
   isStartingBet: boolean;
   betError: string;
   basketHistory: BasketMatchHistoryItem[];
+  publicChallengesCount: number;
+  activeOnlineRoom: BasketRoom | null;
   onStartFreeMatch: () => void;
   onStartBetMatch: (betAmount: number) => void;
+  onOpenPrivateFree: () => void;
+  onOpenPrivateBet: () => void;
+  onOpenPublicChallenges: () => void;
+  onResumeActiveRoom: () => void;
   onOpenAuth: () => void;
   onOpenWallet: (tab: 'deposit' | 'withdraw') => void;
   onOpenHistory: () => void;
@@ -42,8 +50,14 @@ export default function BasketLobby({
   isStartingBet,
   betError,
   basketHistory,
+  publicChallengesCount,
+  activeOnlineRoom,
   onStartFreeMatch,
   onStartBetMatch,
+  onOpenPrivateFree,
+  onOpenPrivateBet,
+  onOpenPublicChallenges,
+  onResumeActiveRoom,
   onOpenAuth,
   onOpenWallet,
   onOpenHistory,
@@ -140,6 +154,33 @@ export default function BasketLobby({
         </div>
       </motion.section>
 
+      {/* Active Online Basket Room Resume Banner */}
+      {activeOnlineRoom && (
+        <div className="mt-5 rounded-2xl bg-[#141418] border border-amber-500/45 p-3.5 sm:p-4 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold text-amber-400">
+              {activeOnlineRoom.status === 'playing'
+                ? 'Match Basket an kous'
+                : activeOnlineRoom.is_public
+                ? 'Defi piblik Basket ou an atant'
+                : `Chanm prive · Kòd ${activeOnlineRoom.code}`}
+            </p>
+            <p className="text-xs sm:text-sm font-semibold text-white truncate">
+              {activeOnlineRoom.is_free
+                ? 'Pati Prive Gratis (0 HTG)'
+                : `Miz ${formatHTG(activeOnlineRoom.stake)}`}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onResumeActiveRoom}
+            className="h-9 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#0b0b0d] text-xs font-black transition whitespace-nowrap shrink-0"
+          >
+            {activeOnlineRoom.status === 'playing' ? 'Reprann Pati a' : 'Wè / Anile'}
+          </button>
+        </div>
+      )}
+
       {/* Two Compact Mode Columns matching Gomoku / Domino */}
       <section className="mt-6 sm:mt-8 grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
         {/* A. Mòd Gratis */}
@@ -181,28 +222,29 @@ export default function BasketLobby({
               </span>
             </button>
 
-            {/* Future placeholder: Pati Prive */}
-            <div
-              aria-disabled="true"
-              className="w-full flex items-center justify-between gap-3 rounded-xl bg-[#0b0b0d]/70 border border-dashed border-white/[0.12] p-3.5 opacity-80"
+            {/* Active: Pati Prive Gratis (0 HTG) */}
+            <button
+              type="button"
+              onClick={onOpenPrivateFree}
+              className="group w-full flex items-center justify-between gap-3 rounded-xl bg-[#0b0b0d] hover:bg-[#191920] border border-white/[0.08] hover:border-orange-500/45 p-3.5 text-left transition active:scale-[0.99]"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#141418] border border-white/[0.08] text-[#71717a]">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#141418] border border-orange-500/30 text-orange-400">
                   <Globe className="h-5 w-5" />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="text-sm sm:text-base font-bold text-[#d4d4d8]">
-                    Pati Prive
+                  <h3 className="text-sm sm:text-base font-bold text-white">
+                    Pati Prive Gratis
                   </h3>
-                  <p className="text-xs text-[#71717a] truncate">
-                    Chanm prive ak kòd (gratis oswa pari)
+                  <p className="text-xs text-[#a1a1aa] truncate">
+                    Kreye chanm ak kòd oswa antre ak kòd
                   </p>
                 </div>
               </div>
-              <span className="text-[11px] font-semibold text-amber-400/80 whitespace-nowrap shrink-0">
-                Talè
+              <span className="text-xs font-bold text-orange-400 group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
+                0 HTG
               </span>
-            </div>
+            </button>
           </div>
         </motion.div>
 
@@ -215,7 +257,7 @@ export default function BasketLobby({
         >
           <div className="mb-3.5">
             <p className="text-xs font-medium text-amber-400 mb-0.5">
-              Miz min. {formatHTG(BASKET_MIN_BET)} · 2× brut
+              Miz min. {formatHTG(BASKET_MIN_BET)} · PvP 90% · Lejand 2×
             </p>
             <h2 className="font-display text-xl font-bold text-white tracking-tight">
               Mòd Pari (HTG)
@@ -223,6 +265,61 @@ export default function BasketLobby({
           </div>
 
           <div className="flex flex-col gap-3">
+            {/* Active: Pati Prive ak Pari (HTG) */}
+            <button
+              type="button"
+              onClick={onOpenPrivateBet}
+              className="group w-full flex items-center justify-between gap-3 rounded-xl bg-[#0b0b0d] hover:bg-[#191920] border border-white/[0.08] hover:border-amber-500/45 p-3.5 text-left transition active:scale-[0.99]"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#141418] border border-amber-500/35 text-amber-400">
+                  <KeyRound className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-bold text-white">
+                    Pati Prive ak Pari
+                  </h3>
+                  <p className="text-xs text-[#a1a1aa] truncate">
+                    Kreye oswa antre ak kòd · Miz HTG
+                  </p>
+                </div>
+              </div>
+              <span className="text-xs font-bold text-amber-400 group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
+                Kòd
+              </span>
+            </button>
+
+            {/* Active: Defi Piblik (HTG) */}
+            <button
+              type="button"
+              onClick={onOpenPublicChallenges}
+              className="group w-full flex items-center justify-between gap-3 rounded-xl bg-[#0b0b0d] hover:bg-[#191920] border border-white/[0.08] hover:border-amber-500/45 p-3.5 text-left transition active:scale-[0.99]"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#141418] border border-amber-500/35 text-amber-400">
+                  <Radio className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-1.5">
+                    <span>Defi Piblik</span>
+                    {publicChallengesCount > 0 && (
+                      <span className="font-mono text-xs font-black text-emerald-400">
+                        ({publicChallengesCount})
+                      </span>
+                    )}
+                  </h3>
+                  <p className="text-xs text-[#a1a1aa] truncate">
+                    {publicChallengesCount > 0
+                      ? `${publicChallengesCount} defi aktif an atant`
+                      : 'Kreye oswa aksepte defi anliy'}
+                  </p>
+                </div>
+              </div>
+              <span className="text-xs font-bold text-amber-400 group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
+                Defye
+              </span>
+            </button>
+
             {/* Compact Accordion: Pari kont Bot Lejand (2×) */}
             <div className="rounded-xl bg-[#0b0b0d] border border-amber-500/30 overflow-hidden">
               <button
@@ -383,29 +480,6 @@ export default function BasketLobby({
                   </div>
                 </div>
               )}
-            </div>
-
-            {/* Future placeholder: Defi Piblik */}
-            <div
-              aria-disabled="true"
-              className="w-full flex items-center justify-between gap-3 rounded-xl bg-[#0b0b0d]/70 border border-dashed border-white/[0.12] p-3.5 opacity-80"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#141418] border border-white/[0.08] text-[#71717a]">
-                  <Radio className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-sm sm:text-base font-bold text-[#d4d4d8]">
-                    Defi Piblik
-                  </h3>
-                  <p className="text-xs text-[#71717a] truncate">
-                    Matchmaking anliy ak defi piblik
-                  </p>
-                </div>
-              </div>
-              <span className="text-[11px] font-semibold text-amber-400/80 whitespace-nowrap shrink-0">
-                Talè
-              </span>
             </div>
           </div>
         </motion.div>

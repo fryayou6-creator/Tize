@@ -126,6 +126,12 @@ export default function RulesModal({
                     fèmen onglet la, oswa klike Kite pandan yon match Pari, li pèdi otomatikman epi
                     miz la pa retounen.
                   </li>
+                  <li>
+                    <strong className="text-orange-400">Anliy (Pati Prive &amp; Defi Piblik):</strong>{' '}
+                    Miz HTG yo bloke sou sèvè a anvan match la kòmanse; ganyan an pran{' '}
+                    <strong className="text-emerald-400">90% pòt la</strong>, egalite ranbouse, epi
+                    abandòn bay advèsè a viktwa a.
+                  </li>
                 </ul>
               </div>
             </>

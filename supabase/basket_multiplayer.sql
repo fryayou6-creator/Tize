@@ -1,0 +1,485 @@
+-- =========================================================================
+-- Tizè — Basket 1v1 Multijwè (Pati Prive Gratis/Pari & Defi Piblik)
+-- IZOLASYON TOTAL: Pa touche rooms, domino_rooms, basket_bot_matches, ni okenn lòt RPC!
+-- =========================================================================
+
+create table if not exists public.basket_rooms (
+  id uuid primary key default gen_random_uuid(),
+  code text not null unique,
+  host_id uuid not null references public.profiles(id) on delete cascade,
+  guest_id uuid references public.profiles(id) on delete set null,
+  host_username text not null default 'Jwè 1',
+  guest_username text,
+  is_public boolean not null default false,
+  is_free boolean not null default false,
+  stake integer not null default 0 check (stake = 0 or stake >= 250),
+  pot integer not null default 0 check (pot >= 0),
+  fee integer not null default 0 check (fee >= 0),
+  winner_payout integer not null default 0 check (winner_payout >= 0),
+  status text not null default 'waiting'
+    check (status in ('waiting', 'playing', 'finished', 'cancelled', 'forfeited', 'draw')),
+  host_score integer not null default 0 check (host_score >= 0),
+  guest_score integer not null default 0 check (guest_score >= 0),
+  winner_id uuid references public.profiles(id) on delete set null,
+  forfeited_by uuid references public.profiles(id) on delete set null,
+  started_at timestamptz,
+  finished_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_basket_rooms_status_public
+  on public.basket_rooms (status, is_public, created_at desc);
+
+create index if not exists idx_basket_rooms_participants
+  on public.basket_rooms (host_id, guest_id);
+
+alter table public.basket_rooms enable row level security;
+
+drop policy if exists "Lekti chanm Basket piblik oswa pa jwè a" on public.basket_rooms;
+create policy "Lekti chanm Basket piblik oswa pa jwè a"
+  on public.basket_rooms for select
+  using (
+    (is_public = true and status = 'waiting')
+    or auth.uid() = host_id
+    or auth.uid() = guest_id
+  );
+
+-- Aktive Realtime sou tab basket_rooms sèlman
+do $$
+begin
+  alter publication supabase_realtime add table public.basket_rooms;
+exception
+  when duplicate_object then null;
+  when undefined_object then null;
+end $$;
+
+-- -------------------------------------------------------------------------
+-- 1. Kreye yon chanm Basket (Prive Gratis / Prive Pari / Defi Piblik Pari)
+--    Debi miz lan atomikman nan profiles.balance si p_is_free = false.
+-- -------------------------------------------------------------------------
+create or replace function public.create_basket_room(
+  p_stake integer,
+  p_code text,
+  p_is_public boolean default false,
+  p_is_free boolean default false
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_profile public.profiles%rowtype;
+  v_clean_code text := upper(trim(coalesce(p_code, '')));
+  v_stake integer := case when coalesce(p_is_free, false) then 0 else coalesce(p_stake, 0) end;
+  v_pot integer := v_stake * 2;
+  v_fee integer := case when v_stake > 0 then floor(v_pot * 0.10)::integer else 0 end;
+  v_payout integer := v_pot - v_fee;
+  v_room public.basket_rooms%rowtype;
+  v_new_balance integer;
+begin
+  if v_uid is null then
+    return jsonb_build_object('ok', false, 'error', 'Ou dwe konekte pou kreye yon chanm Basket.');
+  end if;
+
+  if length(v_clean_code) < 4 or length(v_clean_code) > 10 then
+    return jsonb_build_object('ok', false, 'error', 'Kòd chanm nan pa valid.');
+  end if;
+
+  if not coalesce(p_is_free, false) and v_stake < 250 then
+    return jsonb_build_object('ok', false, 'error', 'Miz minimòm lan se 250 HTG.');
+  end if;
+
+  if coalesce(p_is_public, false) and coalesce(p_is_free, false) then
+    return jsonb_build_object('ok', false, 'error', 'Defi piblik Basket yo dwe gen miz HTG.');
+  end if;
+
+  -- Lock profile row atomically to prevent double-debit race conditions
+  select * into v_profile
+  from public.profiles
+  where id = v_uid
+  for update;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'Pwofil jwè a pa jwenn.');
+  end if;
+
+  -- Prevent creating duplicate active room if player already has one waiting/playing
+  if exists (
+    select 1 from public.basket_rooms
+    where (host_id = v_uid or guest_id = v_uid)
+      and status in ('waiting', 'playing')
+  ) then
+    return jsonb_build_object('ok', false, 'error', 'Ou deja gen yon chanm Basket aktif. Fini l oswa anile l anvan.');
+  end if;
+
+  if v_stake > 0 and v_profile.balance < v_stake then
+    return jsonb_build_object('ok', false, 'error', 'Balans ou ensifizan pou miz sa a.');
+  end if;
+
+  if v_stake > 0 then
+    update public.profiles
+    set balance = balance - v_stake
+    where id = v_uid
+    returning balance into v_new_balance;
+  else
+    v_new_balance := v_profile.balance;
+  end if;
+
+  insert into public.basket_rooms (
+    code, host_id, host_username, is_public, is_free,
+    stake, pot, fee, winner_payout, status
+  )
+  values (
+    v_clean_code,
+    v_uid,
+    coalesce(nullif(trim(v_profile.username), ''), 'Jwè 1'),
+    coalesce(p_is_public, false),
+    coalesce(p_is_free, false),
+    v_stake,
+    v_pot,
+    v_fee,
+    v_payout,
+    'waiting'
+  )
+  returning * into v_room;
+
+  return jsonb_build_object(
+    'ok', true,
+    'room', to_jsonb(v_room),
+    'new_balance', v_new_balance
+  );
+end;
+$$;
+
+-- -------------------------------------------------------------------------
+-- 2. Rantre nan yon chanm Basket (pa ID oswa pa Kòd)
+--    Debi miz guest la atomikman si chanm nan gen pari.
+-- -------------------------------------------------------------------------
+create or replace function public.join_basket_room(
+  p_room_id uuid default null,
+  p_code text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_profile public.profiles%rowtype;
+  v_room public.basket_rooms%rowtype;
+  v_new_balance integer;
+  v_clean_code text := upper(trim(coalesce(p_code, '')));
+begin
+  if v_uid is null then
+    return jsonb_build_object('ok', false, 'error', 'Ou dwe konekte pou antre nan yon chanm Basket.');
+  end if;
+
+  if p_room_id is not null then
+    select * into v_room
+    from public.basket_rooms
+    where id = p_room_id
+    for update;
+  elsif v_clean_code <> '' then
+    select * into v_room
+    from public.basket_rooms
+    where code = v_clean_code
+    order by created_at desc
+    limit 1
+    for update;
+  else
+    return jsonb_build_object('ok', false, 'error', 'Bay kòd oswa ID chanm Basket la.');
+  end if;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'Chanm Basket sa a pa egziste.');
+  end if;
+
+  if v_room.status <> 'waiting' then
+    return jsonb_build_object('ok', false, 'error', 'Chanm sa a pa disponib ankò.');
+  end if;
+
+  if v_room.host_id = v_uid then
+    return jsonb_build_object('ok', false, 'error', 'Ou pa ka antre nan pwòp defi pa w.');
+  end if;
+
+  select * into v_profile
+  from public.profiles
+  where id = v_uid
+  for update;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'Pwofil jwè a pa jwenn.');
+  end if;
+
+  if v_room.stake > 0 and v_profile.balance < v_room.stake then
+    return jsonb_build_object('ok', false, 'error', 'Balans ou ensifizan pou aksepte miz sa a.');
+  end if;
+
+  if v_room.stake > 0 then
+    update public.profiles
+    set balance = balance - v_room.stake
+    where id = v_uid
+    returning balance into v_new_balance;
+  else
+    v_new_balance := v_profile.balance;
+  end if;
+
+  update public.basket_rooms
+  set
+    guest_id = v_uid,
+    guest_username = coalesce(nullif(trim(v_profile.username), ''), 'Jwè 2'),
+    status = 'playing',
+    started_at = now(),
+    updated_at = now()
+  where id = v_room.id
+  returning * into v_room;
+
+  return jsonb_build_object(
+    'ok', true,
+    'room', to_jsonb(v_room),
+    'new_balance', v_new_balance
+  );
+end;
+$$;
+
+-- -------------------------------------------------------------------------
+-- 3. Anile yon chanm Basket ki 'waiting' (Host sèlman)
+--    Ranbouse miz host la atomikman si se yon chanm pari.
+-- -------------------------------------------------------------------------
+create or replace function public.cancel_basket_room(p_room_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_room public.basket_rooms%rowtype;
+  v_new_balance integer;
+begin
+  if v_uid is null then
+    return jsonb_build_object('ok', false, 'error', 'Sesyon pa valid.');
+  end if;
+
+  select * into v_room
+  from public.basket_rooms
+  where id = p_room_id
+  for update;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'Chanm Basket sa a pa jwenn.');
+  end if;
+
+  if v_room.host_id <> v_uid then
+    return jsonb_build_object('ok', false, 'error', 'Se kreyatè a sèlman ki ka anile chanm sa a.');
+  end if;
+
+  if v_room.status <> 'waiting' then
+    select balance into v_new_balance from public.profiles where id = v_uid;
+    return jsonb_build_object('ok', true, 'already_closed', true, 'room', to_jsonb(v_room), 'new_balance', v_new_balance);
+  end if;
+
+  update public.basket_rooms
+  set status = 'cancelled', finished_at = now(), updated_at = now()
+  where id = v_room.id
+  returning * into v_room;
+
+  if v_room.stake > 0 then
+    update public.profiles
+    set balance = balance + v_room.stake
+    where id = v_uid
+    returning balance into v_new_balance;
+  else
+    select balance into v_new_balance from public.profiles where id = v_uid;
+  end if;
+
+  return jsonb_build_object(
+    'ok', true,
+    'room', to_jsonb(v_room),
+    'new_balance', v_new_balance
+  );
+end;
+$$;
+
+-- -------------------------------------------------------------------------
+-- 4. Fini yon match Basket multijwè & peye ganyan an (90% pòt) oswa ranbouse si egalite
+-- -------------------------------------------------------------------------
+create or replace function public.finish_basket_room(
+  p_room_id uuid,
+  p_host_score integer,
+  p_guest_score integer
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_room public.basket_rooms%rowtype;
+  v_h integer := greatest(0, coalesce(p_host_score, 0));
+  v_g integer := greatest(0, coalesce(p_guest_score, 0));
+  v_winner uuid := null;
+  v_status text;
+  v_new_balance integer;
+begin
+  if v_uid is null then
+    return jsonb_build_object('ok', false, 'error', 'Sesyon pa valid.');
+  end if;
+
+  select * into v_room
+  from public.basket_rooms
+  where id = p_room_id
+  for update;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'Chanm Basket sa a pa jwenn.');
+  end if;
+
+  if v_uid <> v_room.host_id and v_uid <> v_room.guest_id then
+    return jsonb_build_object('ok', false, 'error', 'Ou pa patisipe nan match sa a.');
+  end if;
+
+  -- Idempotent guard
+  if v_room.status <> 'playing' then
+    select balance into v_new_balance from public.profiles where id = v_uid;
+    return jsonb_build_object(
+      'ok', true,
+      'already_settled', true,
+      'room', to_jsonb(v_room),
+      'new_balance', v_new_balance
+    );
+  end if;
+
+  if v_h > v_g then
+    v_winner := v_room.host_id;
+    v_status := 'finished';
+  elsif v_g > v_h then
+    v_winner := v_room.guest_id;
+    v_status := 'finished';
+  else
+    v_winner := null;
+    v_status := 'draw';
+  end if;
+
+  update public.basket_rooms
+  set
+    host_score = v_h,
+    guest_score = v_g,
+    winner_id = v_winner,
+    status = v_status,
+    finished_at = now(),
+    updated_at = now()
+  where id = v_room.id
+  returning * into v_room;
+
+  if v_room.stake > 0 then
+    if v_status = 'draw' then
+      update public.profiles set balance = balance + v_room.stake where id = v_room.host_id;
+      if v_room.guest_id is not null then
+        update public.profiles set balance = balance + v_room.stake where id = v_room.guest_id;
+      end if;
+    elsif v_winner is not null then
+      update public.profiles set balance = balance + v_room.winner_payout where id = v_winner;
+    end if;
+  end if;
+
+  select balance into v_new_balance from public.profiles where id = v_uid;
+
+  return jsonb_build_object(
+    'ok', true,
+    'room', to_jsonb(v_room),
+    'new_balance', v_new_balance
+  );
+end;
+$$;
+
+-- -------------------------------------------------------------------------
+-- 5. Abandòn otomatik (Forfeit) nan match Basket multijwè
+--    Advèsè a genyen otomatikman & touche winner_payout si gen miz.
+-- -------------------------------------------------------------------------
+create or replace function public.forfeit_basket_room(p_room_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_room public.basket_rooms%rowtype;
+  v_winner uuid;
+  v_new_balance integer;
+begin
+  if v_uid is null then
+    return jsonb_build_object('ok', false, 'error', 'Sesyon pa valid.');
+  end if;
+
+  select * into v_room
+  from public.basket_rooms
+  where id = p_room_id
+  for update;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'Chanm Basket sa a pa jwenn.');
+  end if;
+
+  if v_uid <> v_room.host_id and v_uid <> v_room.guest_id then
+    return jsonb_build_object('ok', false, 'error', 'Ou pa patisipe nan match sa a.');
+  end if;
+
+  if v_room.status <> 'playing' then
+    select balance into v_new_balance from public.profiles where id = v_uid;
+    return jsonb_build_object(
+      'ok', true,
+      'already_settled', true,
+      'room', to_jsonb(v_room),
+      'new_balance', v_new_balance
+    );
+  end if;
+
+  v_winner := case when v_uid = v_room.host_id then v_room.guest_id else v_room.host_id end;
+
+  update public.basket_rooms
+  set
+    status = 'forfeited',
+    winner_id = v_winner,
+    forfeited_by = v_uid,
+    finished_at = now(),
+    updated_at = now()
+  where id = v_room.id
+  returning * into v_room;
+
+  if v_room.stake > 0 and v_winner is not null then
+    update public.profiles
+    set balance = balance + v_room.winner_payout
+    where id = v_winner;
+  end if;
+
+  select balance into v_new_balance from public.profiles where id = v_uid;
+
+  return jsonb_build_object(
+    'ok', true,
+    'room', to_jsonb(v_room),
+    'new_balance', v_new_balance
+  );
+end;
+$$;
+
+revoke all on function public.create_basket_room(integer, text, boolean, boolean) from public;
+grant execute on function public.create_basket_room(integer, text, boolean, boolean) to authenticated;
+
+revoke all on function public.join_basket_room(uuid, text) from public;
+grant execute on function public.join_basket_room(uuid, text) to authenticated;
+
+revoke all on function public.cancel_basket_room(uuid) from public;
+grant execute on function public.cancel_basket_room(uuid) to authenticated;
+
+revoke all on function public.finish_basket_room(uuid, integer, integer) from public;
+grant execute on function public.finish_basket_room(uuid, integer, integer) to authenticated;
+
+revoke all on function public.forfeit_basket_room(uuid) from public;
+grant execute on function public.forfeit_basket_room(uuid) to authenticated;

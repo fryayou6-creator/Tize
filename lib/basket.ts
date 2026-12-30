@@ -13,14 +13,111 @@ export interface BasketMatchHistoryItem {
   twoPointersMade: number;
   threePointersMade: number;
   isBetMatch?: boolean;
+  isOnlineMatch?: boolean;
+  roomCode?: string;
+  opponentName?: string;
   betAmount?: number;
   payout?: number;
   netChange?: number;
   forfeited?: boolean;
 }
 
+export type BasketRoomStatus =
+  | 'waiting'
+  | 'playing'
+  | 'finished'
+  | 'cancelled'
+  | 'forfeited'
+  | 'draw';
+
+export interface BasketRoom {
+  id: string;
+  code: string;
+  host_id: string;
+  guest_id: string | null;
+  host_username: string;
+  guest_username: string | null;
+  is_public: boolean;
+  is_free: boolean;
+  stake: number;
+  pot: number;
+  fee: number;
+  winner_payout: number;
+  status: BasketRoomStatus;
+  host_score: number;
+  guest_score: number;
+  winner_id: string | null;
+  forfeited_by: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  created_at: string;
+  updated_at?: string | null;
+}
+
 export const BASKET_MIN_BET = 250;
 export const BASKET_PRESET_BETS = [250, 500, 1000, 2500] as const;
+
+export function generateBasketRoomCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 6; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+
+export function normalizeBasketRoomCode(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 10);
+}
+
+export function basketRoomToHistoryItem(
+  room: BasketRoom,
+  myUserId: string
+): BasketMatchHistoryItem | null {
+  if (!['finished', 'forfeited', 'draw'].includes(room.status)) return null;
+  const isHost = room.host_id === myUserId;
+  const myScore = isHost ? room.host_score : room.guest_score;
+  const oppScore = isHost ? room.guest_score : room.host_score;
+  const opponentName = isHost
+    ? room.guest_username || 'Advèsè'
+    : room.host_username || 'Advèsè';
+
+  const result: BasketMatchResult =
+    room.status === 'draw'
+      ? 'draw'
+      : room.winner_id === myUserId
+      ? 'win'
+      : 'loss';
+
+  const payout =
+    room.is_free || room.stake <= 0
+      ? 0
+      : result === 'win'
+      ? room.winner_payout
+      : result === 'draw'
+      ? room.stake
+      : 0;
+
+  return {
+    id: room.id,
+    date: room.finished_at || room.updated_at || room.created_at,
+    difficulty: 'medium',
+    myScore,
+    botScore: oppScore,
+    result,
+    wentToSuddenDeath: false,
+    twoPointersMade: 0,
+    threePointersMade: 0,
+    isBetMatch: !room.is_free && room.stake > 0,
+    isOnlineMatch: true,
+    roomCode: room.code,
+    opponentName,
+    betAmount: room.stake,
+    payout,
+    netChange: room.is_free ? 0 : payout - room.stake,
+    forfeited: room.status === 'forfeited' && room.forfeited_by === myUserId,
+  };
+}
 
 export function formatBasketDifficulty(diff: BasketDifficulty): string {
   switch (diff) {

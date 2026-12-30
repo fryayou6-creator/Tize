@@ -232,7 +232,11 @@ export default function HistoryModal({
                     >
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-white">
-                          {item.isBetMatch ? 'Pari Basket · Lejand' : `Basket 1v1 · ${formatBasketDifficulty(item.difficulty)}`}
+                          {item.isOnlineMatch
+                            ? `${item.isBetMatch ? 'Pari Anliy' : 'Pati Prive Gratis'}${item.roomCode ? ` · ${item.roomCode}` : ''}`
+                            : item.isBetMatch
+                            ? 'Pari Basket · Lejand'
+                            : `Basket 1v1 · ${formatBasketDifficulty(item.difficulty)}`}
                           {item.wentToSuddenDeath ? ' · Sudden Death' : ''}
                           {item.forfeited ? ' · Abandòn' : ''}
                         </p>
@@ -241,11 +245,17 @@ export default function HistoryModal({
                             {resultLabel}
                           </span>{' '}
                           · Skò <span className="font-mono text-white">{item.myScore}−{item.botScore}</span>
-                          {!item.forfeited && (
+                          {item.isOnlineMatch && item.opponentName ? (
                             <>
-                              {' '}· 2pt: <span className="font-mono text-white">{item.twoPointersMade}</span> ·
-                              3pt: <span className="font-mono text-amber-400">{item.threePointersMade}</span>
+                              {' '}· kont <span className="text-white">{item.opponentName}</span>
                             </>
+                          ) : (
+                            !item.forfeited && (
+                              <>
+                                {' '}· 2pt: <span className="font-mono text-white">{item.twoPointersMade}</span> ·
+                                3pt: <span className="font-mono text-amber-400">{item.threePointersMade}</span>
+                              </>
+                            )
                           )}{' '}
                           ·{' '}
                           {new Date(item.date).toLocaleDateString('fr-HT', {
