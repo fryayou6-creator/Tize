@@ -39,7 +39,7 @@ export default function RulesModal({
               }`}
             >
               {isBasket
-                ? 'Basket 1v1 · 60 segonn'
+                ? 'Basket 1v1 · 90 segonn'
                 : isDomino
                 ? 'Domino 1v1 · Best of 3'
                 : 'Gomoku 50×50'}
@@ -64,8 +64,8 @@ export default function RulesModal({
               <div className="space-y-2">
                 <h3 className="text-base font-bold text-white">1. Objektif jwèt la</h3>
                 <p>
-                  Match la dire <strong className="text-white">60 segonn</strong>{' '}
-                  (revèy desann <span className="font-mono text-amber-400">0:60 → 0:00</span>).
+                  Match la dire <strong className="text-white">90 segonn</strong>{' '}
+                  (revèy desann <span className="font-mono text-amber-400">1:30 → 0:00</span>).
                   Moun ki fè plis pwen an genyen match la.
                 </p>
               </div>

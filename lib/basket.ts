@@ -27,7 +27,6 @@ export function formatBasketDifficulty(diff: BasketDifficulty): string {
 
 export function formatBasketClock(seconds: number): string {
   const clamped = Math.max(0, Math.ceil(seconds));
-  if (clamped === 60) return '0:60';
   const m = Math.floor(clamped / 60);
   const s = clamped % 60;
   return `${m}:${String(s).padStart(2, '0')}`;
@@ -88,7 +87,7 @@ export const COURT = {
   centerX: 210,
 
   // Match durations
-  matchDurationSec: 60,
+  matchDurationSec: 90,
   suddenDeathSec: 30,
 
   // Physics

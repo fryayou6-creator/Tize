@@ -100,6 +100,8 @@ interface GameSim {
   botShouldJump: boolean;
   botShouldShoot: boolean;
   botChargeTarget: number;
+  contactContestTimer: number;
+  contactContestToggle: boolean;
   elapsed: number;
   ended: boolean;
 }
@@ -162,6 +164,8 @@ function createInitialSim(): GameSim {
     botShouldJump: false,
     botShouldShoot: false,
     botChargeTarget: 0.55,
+    contactContestTimer: 0,
+    contactContestToggle: false,
     elapsed: 0,
     ended: false,
   };
@@ -199,6 +203,7 @@ function resetPositionsForInbound(sim: GameSim, possession: 'player' | 'bot' | '
   sim.ball.pickupCooldown = 0.14;
   sim.ball.spin = 0;
   sim.ball.rimTouches = 0;
+  sim.contactContestTimer = 0;
 
   if (possession === 'player') {
     sim.ball.owner = 'player';
@@ -775,14 +780,69 @@ export default function BasketGameCanvas({
         }
       }
 
-      // Gentle player-bot push separation
+      // Player-bot push separation + anti-stuck ball contest/steal
       const sepDx = b.x - p.x;
-      const minSep = COURT.playerRadius * 2.05;
+      const minSep = COURT.playerRadius * 2.15;
+      const inCloseContact = Math.abs(sepDx) < 48 && Math.abs(b.y - p.y) < 44;
       if (Math.abs(sepDx) < minSep && Math.abs(b.y - p.y) < 42) {
-        const push = (minSep - Math.abs(sepDx)) * 0.5;
+        const push = (minSep - Math.abs(sepDx)) * 0.55;
         const dir = sepDx >= 0 ? 1 : -1;
         p.x = Math.max(COURT.leftWallX + 30, p.x - dir * push);
         b.x = Math.min(COURT.rightWallX - 30, b.x + dir * push);
+      }
+
+      if (inCloseContact && sim.ball.owner !== null) {
+        const holder = sim.ball.owner;
+        const defender = holder === 'player' ? b : p;
+        const holderActor = holder === 'player' ? p : b;
+        if (defender.stealCooldown <= 0) {
+          sim.contactContestTimer += dt;
+          if (sim.contactContestTimer >= 0.58) {
+            sim.contactContestTimer = 0;
+            const pushDir = sepDx >= 0 ? 1 : -1;
+            // Separate both bodies crisply so nobody stays glued together
+            p.x = Math.max(COURT.leftWallX + 30, p.x - pushDir * 18);
+            b.x = Math.min(COURT.rightWallX - 30, b.x + pushDir * 18);
+            p.charging = false;
+            p.chargePower = 0;
+
+            if (sim.contactContestToggle) {
+              // Alternate: clean steal to the defender
+              const newOwner: 'player' | 'bot' = holder === 'player' ? 'bot' : 'player';
+              sim.ball.owner = newOwner;
+              sim.ball.pickupCooldown = 0.25;
+              holderActor.stealCooldown = 0.95;
+              defender.stealCooldown = 0.55;
+              defender.shootAnim = 0.22;
+              addPop(
+                sim,
+                defender.x,
+                defender.y - 76,
+                'VÒLÈ!',
+                newOwner === 'player' ? '#fbbf24' : '#93c5fd'
+              );
+              playBeep(newOwner === 'player' ? 490 : 270, 0.08, 'triangle', 0.07);
+            } else {
+              // Alternate: knock ball loose upward so action keeps flowing
+              sim.ball.owner = null;
+              sim.ball.x = (p.x + b.x) * 0.5;
+              sim.ball.y = Math.min(p.y, b.y) - 52;
+              sim.ball.prevY = sim.ball.y;
+              sim.ball.vx = (holder === 'player' ? -1 : 1) * pushDir * 115;
+              sim.ball.vy = -255;
+              sim.ball.pickupCooldown = 0.28;
+              sim.ball.scoredForCurrentFlight = false;
+              sim.ball.trail = [];
+              holderActor.stealCooldown = 0.75;
+              defender.stealCooldown = 0.75;
+              addPop(sim, sim.ball.x, sim.ball.y - 16, 'DEGAJE!', '#fde047');
+              playBeep(360, 0.08, 'triangle', 0.06);
+            }
+            sim.contactContestToggle = !sim.contactContestToggle;
+          }
+        }
+      } else {
+        sim.contactContestTimer = Math.max(0, sim.contactContestTimer - dt * 2.2);
       }
 
       // Ball physics
@@ -1868,8 +1928,8 @@ export default function BasketGameCanvas({
         </div>
       </div>
 
-      {/* Bottom Touch Controls — Balanced 4-column layout so NO label ever clips */}
-      <div className="shrink-0 px-3 sm:px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-[#0b0b0d]">
+      {/* Bottom Touch Controls — Raised comfortably above bottom screen edge / safe area */}
+      <div className="shrink-0 px-3 sm:px-4 pt-3 pb-[max(2.25rem,calc(env(safe-area-inset-bottom)+1.5rem))] bg-[#0b0b0d]">
         <div className="mx-auto max-w-md grid grid-cols-4 gap-2 sm:gap-2.5">
           <button
             type="button"

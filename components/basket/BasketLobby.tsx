@@ -62,7 +62,7 @@ export default function BasketLobby({
                 Basket 1v1
               </h1>
               <p className="mt-3 text-base text-[#a1a1aa] max-w-lg leading-relaxed">
-                Fè plis pwen ke Bot la nan <strong className="text-white">60 segonn</strong>.
+                Fè plis pwen ke Bot la nan <strong className="text-white">90 segonn</strong>.
                 Panyen nòmal bay <strong className="text-white">2 pts</strong>, tire lwen bay{' '}
                 <strong className="text-amber-400">3 pts</strong>. Si gen egalite, se{' '}
                 <strong className="text-white">Sudden Death</strong>!
@@ -73,7 +73,7 @@ export default function BasketLobby({
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 text-sm text-[#d4d4d8]">
               <span className="inline-flex items-center gap-2">
                 <Clock className="h-4 w-4 text-orange-400" />
-                <span>0:60 → 0:00</span>
+                <span>1:30 → 0:00</span>
               </span>
               <span className="inline-flex items-center gap-2">
                 <Target className="h-4 w-4 text-amber-400" />
