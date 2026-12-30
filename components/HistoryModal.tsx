@@ -4,6 +4,10 @@ import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { Trash2, X } from 'lucide-react';
 import {
+  BasketMatchHistoryItem,
+  formatBasketDifficulty,
+} from '@/lib/basket';
+import {
   DominoMatchHistoryItem,
   formatDominoModeLabel,
 } from '@/lib/domino';
@@ -17,29 +21,46 @@ import {
 interface HistoryModalProps {
   history: MatchHistoryItem[];
   dominoHistory?: DominoMatchHistoryItem[];
-  initialTab?: 'gomoku' | 'domino';
+  basketHistory?: BasketMatchHistoryItem[];
+  initialTab?: 'gomoku' | 'domino' | 'basket';
   onClose: () => void;
   onClearHistory: () => void;
   onClearDominoHistory?: () => void;
+  onClearBasketHistory?: () => void;
 }
 
 export default function HistoryModal({
   history,
   dominoHistory = [],
+  basketHistory = [],
   initialTab = 'gomoku',
   onClose,
   onClearHistory,
   onClearDominoHistory,
+  onClearBasketHistory,
 }: HistoryModalProps) {
-  const [activeTab, setActiveTab] = useState<'gomoku' | 'domino'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'gomoku' | 'domino' | 'basket'>(initialTab);
   const isDomino = activeTab === 'domino';
+  const isBasket = activeTab === 'basket';
 
   const gomokuNetTotal = history.reduce((sum, item) => sum + item.netChange, 0);
   const dominoNetTotal = dominoHistory.reduce((sum, item) => sum + item.netChange, 0);
   const currentNetTotal = isDomino ? dominoNetTotal : gomokuNetTotal;
-  const currentCount = isDomino ? dominoHistory.length : history.length;
+  const currentCount = isBasket
+    ? basketHistory.length
+    : isDomino
+    ? dominoHistory.length
+    : history.length;
 
-  const canClear = isDomino
+  const basketWins = basketHistory.filter((item) => item.result === 'win').length;
+  const basketBestScore = basketHistory.reduce(
+    (max, item) => (item.myScore > max ? item.myScore : max),
+    0
+  );
+
+  const canClear = isBasket
+    ? Boolean(onClearBasketHistory) && basketHistory.length > 0
+    : isDomino
     ? Boolean(onClearDominoHistory) && dominoHistory.some((item) => item.source === 'bot')
     : history.length > 0;
 
@@ -57,7 +78,11 @@ export default function HistoryModal({
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
         onClick={(e) => e.stopPropagation()}
         className={`w-full sm:max-w-xl max-h-[88vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-[#141418] border ${
-          isDomino ? 'border-emerald-500/30' : 'border-white/10'
+          isBasket
+            ? 'border-orange-500/30'
+            : isDomino
+            ? 'border-emerald-500/30'
+            : 'border-white/10'
         } shadow-2xl overflow-hidden`}
       >
         <div className="p-5 sm:p-6 pb-4 border-b border-white/[0.08] space-y-4">
@@ -65,10 +90,16 @@ export default function HistoryModal({
             <div>
               <p
                 className={`text-xs font-medium ${
-                  isDomino ? 'text-emerald-400' : 'text-[#a1a1aa]'
+                  isBasket
+                    ? 'text-orange-400'
+                    : isDomino
+                    ? 'text-emerald-400'
+                    : 'text-[#a1a1aa]'
                 }`}
               >
-                {isDomino
+                {isBasket
+                  ? `${currentCount} pati Basket anrejistre`
+                  : isDomino
                   ? `${currentCount} pati Domino anrejistre`
                   : `${currentCount} pati anrejistre`}
               </p>
@@ -89,14 +120,14 @@ export default function HistoryModal({
           <div
             role="tablist"
             aria-label="Chwazi istorik jwèt la"
-            className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#0b0b0d] p-1 border border-white/[0.08]"
+            className="grid grid-cols-3 gap-1.5 rounded-xl bg-[#0b0b0d] p-1 border border-white/[0.08]"
           >
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === 'gomoku'}
               onClick={() => setActiveTab('gomoku')}
-              className={`h-10 rounded-lg text-sm font-bold transition ${
+              className={`h-10 rounded-lg text-xs sm:text-sm font-bold transition whitespace-nowrap ${
                 activeTab === 'gomoku'
                   ? 'bg-[#e50914] text-white shadow-sm'
                   : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
@@ -109,7 +140,7 @@ export default function HistoryModal({
               role="tab"
               aria-selected={activeTab === 'domino'}
               onClick={() => setActiveTab('domino')}
-              className={`h-10 rounded-lg text-sm font-bold transition ${
+              className={`h-10 rounded-lg text-xs sm:text-sm font-bold transition whitespace-nowrap ${
                 activeTab === 'domino'
                   ? 'bg-emerald-600 text-white shadow-sm'
                   : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
@@ -117,29 +148,120 @@ export default function HistoryModal({
             >
               Domino ({dominoHistory.length})
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'basket'}
+              onClick={() => setActiveTab('basket')}
+              className={`h-10 rounded-lg text-xs sm:text-sm font-bold transition whitespace-nowrap ${
+                activeTab === 'basket'
+                  ? 'bg-orange-500 text-[#0b0b0d] shadow-sm'
+                  : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
+              }`}
+            >
+              Basket ({basketHistory.length})
+            </button>
           </div>
         </div>
 
         {currentCount > 0 && (
           <div className="px-5 sm:px-6 py-3 bg-[#0b0b0d] border-b border-white/[0.08] flex items-center justify-between text-sm">
-            <span className="text-[#a1a1aa]">Bilan total HTG</span>
-            <span
-              className={`font-mono tabular-nums font-bold ${
-                currentNetTotal > 0
-                  ? 'text-emerald-400'
-                  : currentNetTotal < 0
-                  ? 'text-[#e50914]'
-                  : 'text-white'
-              }`}
-            >
-              {currentNetTotal > 0 ? '+' : ''}
-              {formatHTG(currentNetTotal)}
-            </span>
+            {isBasket ? (
+              <>
+                <span className="text-[#a1a1aa]">
+                  Viktwa: <strong className="text-orange-400 font-mono">{basketWins}</strong>
+                </span>
+                <span className="text-[#a1a1aa]">
+                  Pi bon skò:{' '}
+                  <strong className="font-mono tabular-nums text-amber-400">
+                    {basketBestScore} pts
+                  </strong>
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="text-[#a1a1aa]">Bilan total HTG</span>
+                <span
+                  className={`font-mono tabular-nums font-bold ${
+                    currentNetTotal > 0
+                      ? 'text-emerald-400'
+                      : currentNetTotal < 0
+                      ? 'text-[#e50914]'
+                      : 'text-white'
+                  }`}
+                >
+                  {currentNetTotal > 0 ? '+' : ''}
+                  {formatHTG(currentNetTotal)}
+                </span>
+              </>
+            )}
           </div>
         )}
 
         <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-2">
-          {isDomino ? (
+          {isBasket ? (
+            basketHistory.length === 0 ? (
+              <div className="py-12 text-center">
+                <p className="text-sm font-medium text-white">
+                  Poko gen pati Basket nan istorik ou
+                </p>
+                <p className="mt-1 text-xs text-[#a1a1aa]">
+                  Chak match Basket 1v1 ou jwe kont Bot ap parèt isit la.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-white/[0.08]">
+                {basketHistory.map((item) => {
+                  const resultLabel =
+                    item.result === 'win'
+                      ? 'Genyen'
+                      : item.result === 'loss'
+                      ? 'Pèdi'
+                      : 'Egalite';
+                  const resultClass =
+                    item.result === 'win'
+                      ? 'text-orange-400'
+                      : item.result === 'loss'
+                      ? 'text-[#e50914]'
+                      : 'text-amber-400';
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="py-3.5 flex items-start justify-between gap-4"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-white">
+                          Basket 1v1 · {formatBasketDifficulty(item.difficulty)}
+                          {item.wentToSuddenDeath ? ' · Sudden Death' : ''}
+                        </p>
+                        <p className="mt-0.5 text-xs text-[#a1a1aa]">
+                          <span className={`font-semibold ${resultClass}`}>
+                            {resultLabel}
+                          </span>{' '}
+                          · 2pt: <span className="font-mono text-white">{item.twoPointersMade}</span> ·
+                          3pt: <span className="font-mono text-amber-400">{item.threePointersMade}</span> ·{' '}
+                          {new Date(item.date).toLocaleDateString('fr-HT', {
+                            day: '2-digit',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </p>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <p className="font-mono tabular-nums text-sm font-bold text-white">
+                          {item.myScore} − {item.botScore}
+                        </p>
+                        <p className="text-xs text-amber-400/90">Kont Bot</p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          ) : isDomino ? (
             dominoHistory.length === 0 ? (
               <div className="py-12 text-center">
                 <p className="text-sm font-medium text-white">
@@ -297,7 +419,9 @@ export default function HistoryModal({
             <button
               type="button"
               onClick={() => {
-                if (isDomino) {
+                if (isBasket) {
+                  onClearBasketHistory?.();
+                } else if (isDomino) {
                   onClearDominoHistory?.();
                 } else {
                   onClearHistory();
@@ -306,7 +430,13 @@ export default function HistoryModal({
               className="flex h-11 items-center gap-1.5 px-3 rounded-xl text-xs font-semibold text-[#a1a1aa] hover:text-[#e50914] transition"
             >
               <Trash2 className="h-4 w-4" />
-              <span>{isDomino ? 'Efase pati lokal yo' : 'Efase istwa'}</span>
+              <span>
+                {isBasket
+                  ? 'Efase istwa Basket'
+                  : isDomino
+                  ? 'Efase pati lokal yo'
+                  : 'Efase istwa'}
+              </span>
             </button>
           ) : (
             <span />

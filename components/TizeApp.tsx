@@ -27,16 +27,19 @@ import {
 } from '@/lib/sound';
 import {
   loadBalance,
+  loadBasketHistory,
   loadDominoHistory,
   loadHistory,
   loadPreferences,
   loadWalletRequests,
   saveBalance,
+  saveBasketHistory,
   saveDominoHistory,
   saveHistory,
   savePreferences,
   saveWalletRequests,
 } from '@/lib/storage';
+import { BasketMatchHistoryItem } from '@/lib/basket';
 import {
   DominoMatchHistoryItem,
   dominoRoomToHistoryItem,
@@ -109,6 +112,7 @@ import ResultModal from './ResultModal';
 import RulesModal from './RulesModal';
 import WalletModal from './WalletModal';
 import DominoWorkspace from './domino/DominoWorkspace';
+import BasketWorkspace from './basket/BasketWorkspace';
 
 type ActiveConfirm = {
   action: 'restart' | 'menu';
@@ -121,6 +125,7 @@ export default function TizeApp() {
   const [history, setHistory] = useState<MatchHistoryItem[]>([]);
   const [localDominoHistory, setLocalDominoHistory] = useState<DominoMatchHistoryItem[]>([]);
   const [remoteDominoHistory, setRemoteDominoHistory] = useState<DominoMatchHistoryItem[]>([]);
+  const [basketHistory, setBasketHistory] = useState<BasketMatchHistoryItem[]>([]);
   const [localRequests, setLocalRequests] = useState<WalletRequest[]>([]);
   const [prefs, setPrefs] = useState<AppPreferences>({
     notebookTheme: 'paper',
@@ -133,8 +138,9 @@ export default function TizeApp() {
 
   // Navigation & modals
   const [screen, setScreen] = useState<ScreenView>('menu');
-  const [activeGameTab, setActiveGameTab] = useState<'gomoku' | 'domino'>('gomoku');
+  const [activeGameTab, setActiveGameTab] = useState<'gomoku' | 'domino' | 'basket'>('gomoku');
   const [dominoMatchOpen, setDominoMatchOpen] = useState(false);
+  const [basketMatchOpen, setBasketMatchOpen] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showAuth, setShowAuth] = useState(false);
@@ -344,6 +350,7 @@ export default function TizeApp() {
       setLocalBalance(loadBalance());
       setHistory(loadHistory());
       setLocalDominoHistory(loadDominoHistory());
+      setBasketHistory(loadBasketHistory());
       setLocalRequests(loadWalletRequests());
       setPrefs(loadPreferences());
       setHydrated(true);
@@ -469,6 +476,18 @@ export default function TizeApp() {
     if (!hydrated) return;
     saveDominoHistory(localDominoHistory);
   }, [localDominoHistory, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveBasketHistory(basketHistory);
+  }, [basketHistory, hydrated]);
+
+  const handleRecordBasketHistory = useCallback((item: BasketMatchHistoryItem) => {
+    setBasketHistory((prev) => {
+      if (prev.some((x) => x.id === item.id)) return prev;
+      return [item, ...prev].slice(0, 100);
+    });
+  }, []);
 
   const refreshDominoHistory = useCallback(async (userId: string) => {
     const rooms = await fetchMyDominoMatchHistory(userId);
@@ -2523,11 +2542,15 @@ export default function TizeApp() {
 
   const isDominoBoardActive =
     screen === 'menu' && activeGameTab === 'domino' && dominoMatchOpen;
+  const isBasketBoardActive =
+    screen === 'menu' && activeGameTab === 'basket' && basketMatchOpen;
 
   return (
     <div
       className={`min-h-dvh flex flex-col bg-[#0b0b0d] text-white ${
-        screen === 'playing' || isDominoBoardActive ? 'h-dvh overflow-hidden' : ''
+        screen === 'playing' || isDominoBoardActive || isBasketBoardActive
+          ? 'h-dvh overflow-hidden'
+          : ''
       }`}
     >
       <Header
@@ -2564,20 +2587,20 @@ export default function TizeApp() {
 
       {screen === 'menu' ? (
         <>
-          {!dominoMatchOpen && (
+          {!dominoMatchOpen && !basketMatchOpen && (
             <div className="border-b border-white/[0.08] bg-[#0b0b0d]/95">
               <div className="mx-auto max-w-6xl px-4 sm:px-6 pt-3 pb-3 flex items-center justify-center sm:justify-start">
                 <div
                   role="tablist"
                   aria-label="Chwazi jwèt la"
-                  className="inline-grid grid-cols-2 gap-1 rounded-xl bg-[#141418] p-1 border border-white/[0.08]"
+                  className="inline-grid grid-cols-3 gap-1 rounded-xl bg-[#141418] p-1 border border-white/[0.08] w-full max-w-[360px] sm:w-auto sm:max-w-none"
                 >
                   <button
                     type="button"
                     role="tab"
                     aria-selected={activeGameTab === 'gomoku'}
                     onClick={() => setActiveGameTab('gomoku')}
-                    className={`h-10 min-w-[124px] px-5 rounded-lg text-sm font-bold transition whitespace-nowrap ${
+                    className={`h-10 sm:min-w-[116px] px-3 sm:px-5 rounded-lg text-sm font-bold transition whitespace-nowrap ${
                       activeGameTab === 'gomoku'
                         ? 'bg-[#e50914] text-white shadow-sm'
                         : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
@@ -2590,7 +2613,7 @@ export default function TizeApp() {
                     role="tab"
                     aria-selected={activeGameTab === 'domino'}
                     onClick={() => setActiveGameTab('domino')}
-                    className={`h-10 min-w-[124px] px-5 rounded-lg text-sm font-bold transition whitespace-nowrap ${
+                    className={`h-10 sm:min-w-[116px] px-3 sm:px-5 rounded-lg text-sm font-bold transition whitespace-nowrap ${
                       activeGameTab === 'domino'
                         ? 'bg-emerald-600 text-white shadow-sm'
                         : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
@@ -2598,12 +2621,34 @@ export default function TizeApp() {
                   >
                     Domino
                   </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeGameTab === 'basket'}
+                    onClick={() => setActiveGameTab('basket')}
+                    className={`h-10 sm:min-w-[116px] px-3 sm:px-5 rounded-lg text-sm font-bold transition whitespace-nowrap ${
+                      activeGameTab === 'basket'
+                        ? 'bg-orange-500 text-[#0b0b0d] shadow-sm'
+                        : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    Basket
+                  </button>
                 </div>
               </div>
             </div>
           )}
 
-          {activeGameTab === 'domino' ? (
+          {activeGameTab === 'basket' ? (
+            <BasketWorkspace
+              isActiveTab={activeGameTab === 'basket'}
+              basketHistory={basketHistory}
+              onRecordBasketHistory={handleRecordBasketHistory}
+              onOpenHistory={() => setShowHistory(true)}
+              onOpenRules={() => setShowRules(true)}
+              onMatchActiveChange={setBasketMatchOpen}
+            />
+          ) : activeGameTab === 'domino' ? (
             <DominoWorkspace
               profile={profile}
               balance={displayBalance}
@@ -2890,10 +2935,12 @@ export default function TizeApp() {
         <HistoryModal
           history={history}
           dominoHistory={dominoHistory}
+          basketHistory={basketHistory}
           initialTab={activeGameTab}
           onClose={() => setShowHistory(false)}
           onClearHistory={() => setHistory([])}
           onClearDominoHistory={() => setLocalDominoHistory([])}
+          onClearBasketHistory={() => setBasketHistory([])}
         />
       )}
 

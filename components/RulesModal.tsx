@@ -5,7 +5,7 @@ import { motion } from 'motion/react';
 import { X } from 'lucide-react';
 
 interface RulesModalProps {
-  activeGameTab?: 'gomoku' | 'domino';
+  activeGameTab?: 'gomoku' | 'domino' | 'basket';
   onClose: () => void;
 }
 
@@ -14,6 +14,7 @@ export default function RulesModal({
   onClose,
 }: RulesModalProps) {
   const isDomino = activeGameTab === 'domino';
+  const isBasket = activeGameTab === 'basket';
 
   return (
     <div
@@ -32,8 +33,16 @@ export default function RulesModal({
       >
         <div className="flex items-start justify-between gap-4 p-5 sm:p-6 pb-4 border-b border-white/[0.08]">
           <div>
-            <p className="text-xs font-medium text-[#e50914] mb-1">
-              {isDomino ? 'Domino 1v1 · Best of 3' : 'Gomoku 50×50'}
+            <p
+              className={`text-xs font-medium mb-1 ${
+                isBasket ? 'text-orange-400' : isDomino ? 'text-emerald-400' : 'text-[#e50914]'
+              }`}
+            >
+              {isBasket
+                ? 'Basket 1v1 · 60 segonn'
+                : isDomino
+                ? 'Domino 1v1 · Best of 3'
+                : 'Gomoku 50×50'}
             </p>
             <h2 id="rules-modal-title" className="font-display text-2xl font-bold text-white">
               Règ Jwèt la
@@ -50,7 +59,66 @@ export default function RulesModal({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5 text-sm text-[#d4d4d8] leading-relaxed">
-          {isDomino ? (
+          {isBasket ? (
+            <>
+              <div className="space-y-2">
+                <h3 className="text-base font-bold text-white">1. Objektif jwèt la</h3>
+                <p>
+                  Match la dire <strong className="text-white">60 segonn</strong>{' '}
+                  (revèy desann <span className="font-mono text-amber-400">0:60 → 0:00</span>).
+                  Moun ki fè plis pwen an genyen match la.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="text-base font-bold text-white">2. Kòman pwen yo konte</h3>
+                <ul className="list-disc pl-5 space-y-1.5">
+                  <li>
+                    <strong className="text-white">2 pwen:</strong> Panyen nòmal tou pre panyen an.
+                  </li>
+                  <li>
+                    <strong className="text-amber-400">3 pwen:</strong> Lè ou tire dèyè liy{' '}
+                    <span className="font-mono text-amber-400">3 PTS</span> lan.
+                  </li>
+                  <li>
+                    <strong className="text-white">Sudden Death:</strong> Si skor la egal a{' '}
+                    <span className="font-mono">0:00</span>, gen yon pwolongasyon{' '}
+                    <strong className="text-white">30s</strong> kote pwochen panyen an genyen
+                    imedyatman.
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="text-base font-bold text-white">3. Kontwòl yo</h3>
+                <ul className="list-disc pl-5 space-y-1.5">
+                  <li>
+                    Bouton <strong className="text-white">Gòch / Dwat</strong> a gòch pou deplase
+                    sou teren an.
+                  </li>
+                  <li>
+                    Bouton <strong className="text-white">Sote</strong> a dwat pou sote, bloke oswa
+                    pran rebon.
+                  </li>
+                  <li>
+                    Bouton <strong className="text-orange-400">Tire / Vòlè</strong> a dwat pou voye
+                    boul la nan panyen an (oswa eseye vòlè boul la si Bot la kenbe l).
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-2 pt-3 border-t border-white/[0.08]">
+                <h3 className="text-base font-bold text-white">4. Mòd Lokal &amp; 3 Nivo Bot</h3>
+                <p>
+                  Basket 1v1 disponib kont Bot sèlman nan 3 nivo:{' '}
+                  <strong className="text-white">Fasil</strong>,{' '}
+                  <strong className="text-white">Mwayen</strong> ak{' '}
+                  <strong className="text-white">Difisil</strong>. Pa gen pari HTG ni multijwè
+                  anliy poko.
+                </p>
+              </div>
+            </>
+          ) : isDomino ? (
             <>
               <div className="space-y-2">
                 <h3 className="text-base font-bold text-white">1. Objektif jwèt la</h3>
@@ -167,7 +235,13 @@ export default function RulesModal({
           <button
             type="button"
             onClick={onClose}
-            className="w-full h-12 rounded-xl bg-[#e50914] hover:bg-[#cc0812] text-white text-sm font-bold transition"
+            className={`w-full h-12 rounded-xl text-sm font-bold transition ${
+              isBasket
+                ? 'bg-orange-500 hover:bg-orange-400 text-[#0b0b0d]'
+                : isDomino
+                ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                : 'bg-[#e50914] hover:bg-[#cc0812] text-white'
+            }`}
           >
             Mwen Konprann
           </button>
