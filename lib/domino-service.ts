@@ -17,6 +17,8 @@ function normalizeDominoStatus(raw: unknown): DominoRoomStatus {
     s === 'waiting' ||
     s === 'playing' ||
     s === 'finished' ||
+    s === 'completed' ||
+    s === 'settled' ||
     s === 'forfeited' ||
     s === 'draw' ||
     s === 'cancelled' ||
@@ -448,7 +450,7 @@ export async function fetchMyDominoMatchHistory(
       .from('domino_rooms')
       .select('*')
       .or(`host_id.eq.${userId},guest_id.eq.${userId}`)
-      .in('status', ['finished', 'forfeited', 'draw'])
+      .in('status', ['finished', 'completed', 'settled', 'forfeited', 'draw'])
       .order('updated_at', { ascending: false })
       .limit(50);
 

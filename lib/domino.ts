@@ -4,6 +4,8 @@ export type DominoRoomStatus =
   | 'waiting'
   | 'playing'
   | 'finished'
+  | 'completed'
+  | 'settled'
   | 'forfeited'
   | 'draw'
   | 'cancelled'
@@ -96,6 +98,8 @@ export function isDominoRoomActive(status: DominoRoomStatus | null | undefined):
 export function isDominoRoomEnded(status: DominoRoomStatus | null | undefined): boolean {
   return (
     status === 'finished' ||
+    status === 'completed' ||
+    status === 'settled' ||
     status === 'forfeited' ||
     status === 'draw' ||
     status === 'cancelled' ||
@@ -125,6 +129,8 @@ export function dominoRoomToHistoryItem(
 ): DominoMatchHistoryItem | null {
   if (
     room.status !== 'finished' &&
+    room.status !== 'completed' &&
+    room.status !== 'settled' &&
     room.status !== 'forfeited' &&
     room.status !== 'draw'
   ) {

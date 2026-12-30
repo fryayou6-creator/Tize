@@ -135,6 +135,7 @@ export default function DominoWorkspace({
   const onToastErrorRef = useRef(onToastError);
   const viewRef = useRef(view);
   const lastFinishedRoomIdRef = useRef<string | null>(null);
+  const lastBalanceRefreshedRoomIdRef = useRef<string | null>(null);
   const lastRecordedLocalBotRef = useRef<string | null>(null);
   const localMatchSessionRef = useRef<number>(0);
   const claimingRef = useRef<string | null>(null);
@@ -234,6 +235,14 @@ export default function DominoWorkspace({
     lastSeenTurnStartedAtRef.current = null;
     prevRoundSnapRef.current = null;
     claimingRef.current = null;
+  }, []);
+
+  // Re-fetch authoritative profile/balance from Supabase ONCE per ended Domino room
+  // (single source of truth, prevents duplicate fetches across RPC + Realtime + polling).
+  const refreshBalanceOnceForRoom = useCallback((roomId: string) => {
+    if (!roomId || lastBalanceRefreshedRoomIdRef.current === roomId) return;
+    lastBalanceRefreshedRoomIdRef.current = roomId;
+    void onRefreshProfileRef.current();
   }, []);
 
   const applyOnlineRoomSnapshot = useCallback(
@@ -363,27 +372,29 @@ export default function DominoWorkspace({
         setView('online');
       }
 
-      if (isDominoRoomEnded(room.status) && lastFinishedRoomIdRef.current !== room.id) {
-        lastFinishedRoomIdRef.current = room.id;
-        claimingRef.current = null;
-        if (pendingConfirmRef.current?.room.id === room.id) {
-          pendingConfirmRef.current = null;
-          setPendingConfirm(null);
-          setConfirmBusy(false);
-          setConfirmError('');
-        }
-        const currProfile = profileRef.current;
-        if (currProfile) {
-          const histItem = dominoRoomToHistoryItem(room, currProfile.id);
-          if (histItem) {
-            onRecordDominoHistoryRef.current?.(histItem);
+      if (isDominoRoomEnded(room.status)) {
+        if (lastFinishedRoomIdRef.current !== room.id) {
+          lastFinishedRoomIdRef.current = room.id;
+          claimingRef.current = null;
+          if (pendingConfirmRef.current?.room.id === room.id) {
+            pendingConfirmRef.current = null;
+            setPendingConfirm(null);
+            setConfirmBusy(false);
+            setConfirmError('');
           }
+          const currProfile = profileRef.current;
+          if (currProfile) {
+            const histItem = dominoRoomToHistoryItem(room, currProfile.id);
+            if (histItem) {
+              onRecordDominoHistoryRef.current?.(histItem);
+            }
+          }
+          onOnlineMatchEndedRef.current?.();
         }
-        onOnlineMatchEndedRef.current?.();
-        void onRefreshProfileRef.current();
+        refreshBalanceOnceForRoom(room.id);
       }
     },
-    []
+    [refreshBalanceOnceForRoom]
   );
 
   // 3-2-1 countdown timer for online round transition overlay
@@ -619,6 +630,7 @@ export default function DominoWorkspace({
             setPublicChallenges((prev) => prev.filter((r) => r.id !== evt.roomId));
             resetOnlineSyncState();
             lastFinishedRoomIdRef.current = null;
+            lastBalanceRefreshedRoomIdRef.current = null;
             clearPending();
             applyOnlineRoomSnapshot(res.room, {
               fromFreshServerFetch: true,
@@ -823,7 +835,7 @@ export default function DominoWorkspace({
         setActiveRoom(null);
         setMyHand([]);
         setView((v) => (v === 'online' ? 'lobby' : v));
-        void onRefreshProfileRef.current();
+        refreshBalanceOnceForRoom(activeRoomId);
         return;
       }
       if (nextRoom) {
@@ -851,7 +863,7 @@ export default function DominoWorkspace({
       unsubHand();
       window.clearInterval(pollId);
     };
-  }, [activeRoomId, userId, applyOnlineRoomSnapshot, resetOnlineSyncState]);
+  }, [activeRoomId, userId, applyOnlineRoomSnapshot, resetOnlineSyncState, refreshBalanceOnceForRoom]);
 
   // Local Bot turn automation (100% client-side, no Supabase)
   const localTurn = localMatch?.turn ?? null;
@@ -993,6 +1005,7 @@ export default function DominoWorkspace({
         resetOnlineSyncState();
         setActiveRoom(res.room);
         lastFinishedRoomIdRef.current = null;
+        lastBalanceRefreshedRoomIdRef.current = null;
         void onRefreshProfile();
         return {};
       } finally {
@@ -1019,6 +1032,7 @@ export default function DominoWorkspace({
         resetOnlineSyncState();
         setActiveRoom(res.room);
         lastFinishedRoomIdRef.current = null;
+        lastBalanceRefreshedRoomIdRef.current = null;
         void onRefreshProfile();
         return {};
       } finally {
@@ -1038,6 +1052,7 @@ export default function DominoWorkspace({
         }
         resetOnlineSyncState();
         lastFinishedRoomIdRef.current = null;
+        lastBalanceRefreshedRoomIdRef.current = null;
         applyOnlineRoomSnapshot(res.room, {
           fromFreshServerFetch: true,
           fromJoin: true,
@@ -1281,16 +1296,20 @@ export default function DominoWorkspace({
         onToastError(msg);
         return;
       }
+      if (res.room) {
+        applyOnlineRoomSnapshot(res.room, { fromFreshServerFetch: true });
+      } else {
+        lastFinishedRoomIdRef.current = room.id;
+        refreshBalanceOnceForRoom(room.id);
+      }
       resetOnlineSyncState();
-      lastFinishedRoomIdRef.current = room.id;
       setActiveRoom(null);
       setMyHand([]);
       setView('lobby');
-      await onRefreshProfileRef.current();
     } finally {
       setActionBusy(false);
     }
-  }, [onToastError, resetOnlineSyncState]);
+  }, [onToastError, resetOnlineSyncState, applyOnlineRoomSnapshot, refreshBalanceOnceForRoom]);
 
   const handleOnlineTurnTimeout = useCallback(() => {
     const room = activeRoomRef.current;
@@ -1332,10 +1351,11 @@ export default function DominoWorkspace({
       const freshRoom = res.room ?? (await fetchDominoRoomById(room.id));
       if (freshRoom) {
         applyOnlineRoomSnapshot(freshRoom, { fromFreshServerFetch: true });
+      } else {
+        refreshBalanceOnceForRoom(room.id);
       }
-      await onRefreshProfileRef.current();
     });
-  }, [onToastError, applyOnlineRoomSnapshot]);
+  }, [onToastError, applyOnlineRoomSnapshot, refreshBalanceOnceForRoom]);
 
   const handleIgnoreChallenge = useCallback((roomId: string) => {
     setIgnoredIds((prev) => (prev.includes(roomId) ? prev : [...prev, roomId]));
@@ -1344,6 +1364,12 @@ export default function DominoWorkspace({
 
   const handleBackToLobby = useCallback(() => {
     setActionError('');
+    const alreadyRefreshedEndedRoom = Boolean(
+      view === 'online' &&
+        activeRoom &&
+        isDominoRoomEnded(activeRoom.status) &&
+        lastBalanceRefreshedRoomIdRef.current === activeRoom.id
+    );
     if (
       view === 'online' &&
       activeRoom &&
@@ -1356,7 +1382,9 @@ export default function DominoWorkspace({
     claimingRef.current = null;
     setLocalMatch(null);
     setView('lobby');
-    void onRefreshProfile();
+    if (!alreadyRefreshedEndedRoom) {
+      void onRefreshProfile();
+    }
   }, [view, activeRoom, onRefreshProfile, resetOnlineSyncState]);
 
   const visibleChallenges = publicChallenges.filter(
@@ -1434,8 +1462,13 @@ export default function DominoWorkspace({
       ? activeRoom.guest_username || 'Ap tann advèsè...'
       : activeRoom.host_username || 'Advèsè';
 
+    const isNormalFinished =
+      activeRoom.status === 'finished' ||
+      activeRoom.status === 'completed' ||
+      activeRoom.status === 'settled';
+
     const matchStatus: 'playing' | 'finished' | 'forfeited' | 'draw' =
-      activeRoom.status === 'finished'
+      isNormalFinished
         ? 'finished'
         : activeRoom.status === 'forfeited'
         ? 'forfeited'
@@ -1446,7 +1479,7 @@ export default function DominoWorkspace({
     const matchResult: 'win' | 'loss' | 'draw' | null =
       activeRoom.status === 'draw'
         ? 'draw'
-        : activeRoom.status === 'finished' || activeRoom.status === 'forfeited'
+        : isNormalFinished || activeRoom.status === 'forfeited'
         ? activeRoom.winner_id === profile.id
           ? 'win'
           : 'loss'
@@ -1467,7 +1500,7 @@ export default function DominoWorkspace({
     const resultMessage =
       activeRoom.status === 'draw'
         ? 'Manch la fini bloke ak egalite pwen.'
-        : activeRoom.status === 'finished' || activeRoom.status === 'forfeited'
+        : isNormalFinished || activeRoom.status === 'forfeited'
         ? isTimeoutWin
           ? activeRoom.winner_id === profile.id
             ? `Ou genyen pa timeout! Tan ${opponentName} fini.`
