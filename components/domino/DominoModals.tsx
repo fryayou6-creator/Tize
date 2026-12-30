@@ -206,7 +206,7 @@ export function DominoRoomModal({
                 onClose();
                 onOpenAuth();
               }}
-              className="w-full h-12 rounded-xl bg-[#e50914] hover:bg-[#cc0812] text-white text-sm font-bold transition"
+              className="w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold transition"
             >
               Konekte oswa Kreye Kont
             </button>
@@ -273,7 +273,7 @@ export function DominoRoomModal({
                 }}
                 className={`h-10 rounded-lg text-xs font-bold transition ${
                   tab === 'create'
-                    ? 'bg-[#e50914] text-white'
+                    ? 'bg-emerald-600 text-white'
                     : 'text-[#a1a1aa] hover:text-white'
                 }`}
               >
@@ -287,7 +287,7 @@ export function DominoRoomModal({
                 }}
                 className={`h-10 rounded-lg text-xs font-bold transition ${
                   tab === 'join'
-                    ? 'bg-[#e50914] text-white'
+                    ? 'bg-emerald-600 text-white'
                     : 'text-[#a1a1aa] hover:text-white'
                 }`}
               >
@@ -319,7 +319,7 @@ export function DominoRoomModal({
                         setError('');
                       }}
                       className={`h-9 rounded-lg text-xs font-bold transition ${
-                        !isFree ? 'bg-[#e50914] text-white' : 'text-[#a1a1aa] hover:text-white'
+                        !isFree ? 'bg-emerald-600 text-white' : 'text-[#a1a1aa] hover:text-white'
                       }`}
                     >
                       Pari (HTG)
@@ -348,7 +348,7 @@ export function DominoRoomModal({
                         setStakeText(e.target.value);
                         setError('');
                       }}
-                      className="w-full h-11 rounded-xl bg-[#0b0b0d] border border-white/15 px-4 text-base font-mono text-white focus:border-[#e50914] outline-none"
+                      className="w-full h-11 rounded-xl bg-[#0b0b0d] border border-white/15 px-4 text-base font-mono text-white focus:border-emerald-500 outline-none"
                     />
                     <div className="grid grid-cols-4 gap-2">
                       {quickStakes.map((val) => (
@@ -361,7 +361,7 @@ export function DominoRoomModal({
                           }}
                           className={`h-9 rounded-lg text-xs font-mono font-semibold border transition ${
                             parsedStake === val
-                              ? 'bg-[#e50914]/20 border-[#e50914] text-white'
+                              ? 'bg-emerald-500/20 border-emerald-500 text-white'
                               : 'bg-[#0b0b0d] border-white/10 text-[#a1a1aa] hover:text-white'
                           }`}
                         >
@@ -394,7 +394,7 @@ export function DominoRoomModal({
                 <button
                   type="submit"
                   disabled={busy}
-                  className="w-full h-12 flex items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] disabled:opacity-50 text-white text-sm font-bold transition"
+                  className="w-full h-12 flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-bold transition"
                 >
                   {busy && <Loader2 className="h-4 w-4 animate-spin" />}
                   <span>{isFree ? 'Kreye Chanm Gratis (0 HTG)' : 'Kreye Chanm Pari'}</span>
@@ -543,11 +543,11 @@ export function DominoPublicChallengeModal({
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-lg max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-[#141418] border border-[#e50914]/35 p-5 sm:p-6 shadow-2xl"
+        className="w-full sm:max-w-lg max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-[#141418] border border-emerald-500/35 p-5 sm:p-6 shadow-2xl"
       >
         <div className="flex items-start justify-between gap-4 mb-4">
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-[#e50914] mb-1 flex items-center gap-1.5">
+            <p className="text-xs font-semibold text-emerald-400 mb-1 flex items-center gap-1.5">
               <Radio className="h-3.5 w-3.5 shrink-0" />
               <span>Domino · Defi Piblik</span>
             </p>
@@ -580,14 +580,14 @@ export function DominoPublicChallengeModal({
                 onClose();
                 onOpenAuth();
               }}
-              className="w-full h-12 rounded-xl bg-[#e50914] hover:bg-[#cc0812] text-white text-sm font-bold transition"
+              className="w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold transition"
             >
               Konekte oswa Kreye Kont
             </button>
           </div>
         ) : waitingRoom && waitingRoom.is_public ? (
           <div className="space-y-4">
-            <div className="rounded-xl bg-[#0b0b0d] border border-[#e50914]/35 p-5 text-center space-y-2">
+            <div className="rounded-xl bg-[#0b0b0d] border border-emerald-500/35 p-5 text-center space-y-2">
               <p className="text-sm font-bold text-white">
                 Defi piblik Domino w la aktif!
               </p>
@@ -602,7 +602,7 @@ export function DominoPublicChallengeModal({
                 </span>
               </p>
               <div className="flex items-center justify-center gap-2 text-xs text-[#a1a1aa] pt-2">
-                <Loader2 className="h-4 w-4 animate-spin text-[#e50914]" />
+                <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
                 <span>Ap tann yon jwè aksepte defi a...</span>
               </div>
             </div>
@@ -634,7 +634,7 @@ export function DominoPublicChallengeModal({
                 onClick={() => setTab('create')}
                 className={`h-10 flex items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
                   tab === 'create'
-                    ? 'bg-[#e50914] text-white'
+                    ? 'bg-emerald-600 text-white'
                     : 'text-[#a1a1aa] hover:text-white'
                 }`}
               >
@@ -646,7 +646,7 @@ export function DominoPublicChallengeModal({
                 onClick={() => setTab('list')}
                 className={`h-10 flex items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
                   tab === 'list'
-                    ? 'bg-[#e50914] text-white'
+                    ? 'bg-emerald-600 text-white'
                     : 'text-[#a1a1aa] hover:text-white'
                 }`}
               >
@@ -701,7 +701,7 @@ export function DominoPublicChallengeModal({
                       return (
                         <div
                           key={room.id}
-                          className="rounded-xl bg-[#0b0b0d] border border-white/[0.09] hover:border-[#e50914]/45 p-3.5 space-y-3 transition"
+                          className="rounded-xl bg-[#0b0b0d] border border-white/[0.09] hover:border-emerald-500/45 p-3.5 space-y-3 transition"
                         >
                           <div className="flex items-center justify-between gap-3">
                             <div className="flex items-center gap-3 min-w-0">
@@ -709,7 +709,7 @@ export function DominoPublicChallengeModal({
                                 username={hostName}
                                 avatarUrl={hostAvatar}
                                 size="md"
-                                ringClassName="border-[#e50914]/60"
+                                ringClassName="border-emerald-500/60"
                               />
                               <div className="min-w-0">
                                 <p className="text-sm font-bold text-white truncate">
@@ -748,7 +748,7 @@ export function DominoPublicChallengeModal({
                               type="button"
                               disabled={Boolean(acceptingId)}
                               onClick={() => void onAcceptChallenge(room)}
-                              className="h-9 flex items-center justify-center gap-1.5 rounded-lg bg-[#e50914] hover:bg-[#cc0812] disabled:opacity-50 text-xs font-bold text-white transition"
+                              className="h-9 flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-bold text-white transition"
                             >
                               {isAccepting ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -794,7 +794,7 @@ export function DominoPublicChallengeModal({
                       setStakeText(e.target.value);
                       setLocalError('');
                     }}
-                    className="w-full h-12 rounded-xl bg-[#0b0b0d] border border-white/15 px-4 text-base font-mono text-white focus:border-[#e50914] outline-none"
+                    className="w-full h-12 rounded-xl bg-[#0b0b0d] border border-white/15 px-4 text-base font-mono text-white focus:border-emerald-500 outline-none"
                   />
                   <div className="mt-2 grid grid-cols-4 gap-2">
                     {quickStakes.map((val) => (
@@ -807,7 +807,7 @@ export function DominoPublicChallengeModal({
                         }}
                         className={`h-9 rounded-lg text-xs font-mono font-semibold border transition ${
                           parsedStake === val
-                            ? 'bg-[#e50914]/20 border-[#e50914] text-white'
+                            ? 'bg-emerald-500/20 border-emerald-500 text-white'
                             : 'bg-[#0b0b0d] border-white/10 text-[#a1a1aa] hover:text-white'
                         }`}
                       >
@@ -844,7 +844,7 @@ export function DominoPublicChallengeModal({
                 <button
                   type="submit"
                   disabled={busy}
-                  className="w-full h-12 flex items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] disabled:opacity-50 text-white text-sm font-bold transition"
+                  className="w-full h-12 flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-bold transition"
                 >
                   {busy ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -890,10 +890,10 @@ export function DominoPublicChallengePopup({
       transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
       role="alertdialog"
       aria-labelledby="domino-public-popup-title"
-      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:bottom-5 z-[55] sm:w-[360px] rounded-2xl bg-[#141418] border border-[#e50914]/60 p-4 shadow-2xl shadow-black/80"
+      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:bottom-5 z-[55] sm:w-[360px] rounded-2xl bg-[#141418] border border-emerald-500/60 p-4 shadow-2xl shadow-black/80"
     >
       <div className="flex items-center justify-between gap-2 mb-3">
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-[#e50914]">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-emerald-400">
           <Radio className="h-3.5 w-3.5 animate-pulse" />
           <span>Defi Piblik An Dirèk</span>
         </span>
@@ -907,7 +907,7 @@ export function DominoPublicChallengePopup({
           username={creatorName}
           avatarUrl={creatorAvatar}
           size="lg"
-          ringClassName="border-[#e50914]/70"
+          ringClassName="border-emerald-500/70"
         />
         <div className="min-w-0 flex-1">
           <p
@@ -949,7 +949,7 @@ export function DominoPublicChallengePopup({
           type="button"
           disabled={accepting}
           onClick={() => onAccept(challenge)}
-          className="h-10 flex items-center justify-center gap-1.5 rounded-xl bg-[#e50914] hover:bg-[#cc0812] disabled:opacity-50 text-white text-sm font-bold transition"
+          className="h-10 flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-bold transition"
         >
           {accepting ? (
             <Loader2 className="h-4 w-4 animate-spin" />

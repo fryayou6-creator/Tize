@@ -98,7 +98,7 @@ export default function DominoLobby({
               onClick={() => onOpenPublicChallenge('list')}
               className="flex h-12 items-center gap-2 rounded-xl bg-[#141418] hover:bg-[#1c1c23] border border-white/10 px-5 text-sm font-semibold text-white transition active:scale-[0.98] whitespace-nowrap"
             >
-              <Radio className="h-4 w-4 text-[#e50914]" />
+              <Radio className="h-4 w-4 text-emerald-400" />
               <span>Defi Disponib ({availableChallenges.length})</span>
             </button>
           </div>
@@ -249,11 +249,11 @@ export default function DominoLobby({
           initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.28, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
-          className="flex flex-col rounded-2xl bg-[#141418] border border-[#e50914]/30 p-5 sm:p-6"
+          className="flex flex-col rounded-2xl bg-[#141418] border border-emerald-500/30 p-5 sm:p-6"
         >
           <div className="flex items-start justify-between gap-4 mb-5">
             <div>
-              <p className="text-xs font-medium text-[#e50914] mb-1">
+              <p className="text-xs font-medium text-emerald-400 mb-1">
                 Miz minimòm: {formatHTG(MIN_BET)}
               </p>
               <h2 className="font-display text-2xl font-bold text-white tracking-tight">
@@ -274,10 +274,10 @@ export default function DominoLobby({
             <button
               type="button"
               onClick={() => onOpenPrivateRoom(false)}
-              className="group w-full flex items-center justify-between gap-4 rounded-xl bg-[#0b0b0d] hover:bg-[#191920] border border-white/[0.08] hover:border-[#e50914]/50 p-4 text-left transition active:scale-[0.99]"
+              className="group w-full flex items-center justify-between gap-4 rounded-xl bg-[#0b0b0d] hover:bg-[#191920] border border-white/[0.08] hover:border-emerald-500/50 p-4 text-left transition active:scale-[0.99]"
             >
               <div className="flex items-start gap-3.5 min-w-0">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-[#e50914]/15 text-[#e50914]">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
                   <Globe className="h-5 w-5" />
                 </div>
                 <div className="min-w-0">
@@ -287,7 +287,7 @@ export default function DominoLobby({
                   </p>
                 </div>
               </div>
-              <span className="text-xs font-semibold text-[#e50914] group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
+              <span className="text-xs font-semibold text-emerald-400 group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
                 Kòd
               </span>
             </button>
@@ -296,10 +296,10 @@ export default function DominoLobby({
             <button
               type="button"
               onClick={() => onOpenPublicChallenge('create')}
-              className="group w-full flex items-center justify-between gap-4 rounded-xl bg-[#1a0b0d] hover:bg-[#230e11] border border-[#e50914]/45 hover:border-[#e50914] p-4 text-left transition active:scale-[0.99]"
+              className="group w-full flex items-center justify-between gap-4 rounded-xl bg-emerald-950/40 hover:bg-emerald-950/60 border border-emerald-500/45 hover:border-emerald-400 p-4 text-left transition active:scale-[0.99]"
             >
               <div className="flex items-start gap-3.5 min-w-0">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-[#e50914] text-white shadow-md shadow-[#e50914]/30">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-md shadow-emerald-600/30">
                   <Radio className="h-5 w-5" />
                 </div>
                 <div className="min-w-0">
@@ -309,7 +309,7 @@ export default function DominoLobby({
                   </p>
                 </div>
               </div>
-              <span className="text-xs font-bold text-[#e50914] group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
+              <span className="text-xs font-bold text-emerald-400 group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
                 Defye
               </span>
             </button>
@@ -319,7 +319,7 @@ export default function DominoLobby({
               <button
                 type="button"
                 onClick={() => onOpenWallet('deposit')}
-                className="flex h-11 items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] text-white text-sm font-semibold transition active:scale-[0.99]"
+                className="flex h-11 items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition active:scale-[0.99]"
               >
                 <ArrowDownToLine className="h-4 w-4" />
                 <span>Rechaje</span>
@@ -327,9 +327,9 @@ export default function DominoLobby({
               <button
                 type="button"
                 onClick={() => onOpenWallet('withdraw')}
-                className="flex h-11 items-center justify-center gap-2 rounded-xl bg-[#0b0b0d] hover:bg-[#1d1d24] border border-white/10 text-white text-sm font-semibold transition active:scale-[0.99]"
+                className="flex h-11 items-center justify-center gap-2 rounded-xl bg-[#0b0b0d] hover:bg-emerald-950/40 border border-emerald-500/25 hover:border-emerald-500/50 text-white text-sm font-semibold transition active:scale-[0.99]"
               >
-                <ArrowUpFromLine className="h-4 w-4" />
+                <ArrowUpFromLine className="h-4 w-4 text-emerald-400" />
                 <span>Retrè</span>
               </button>
             </div>
@@ -387,7 +387,7 @@ export default function DominoLobby({
               return (
                 <div
                   key={room.id}
-                  className="rounded-2xl bg-[#141418] border border-white/[0.08] hover:border-[#e50914]/45 p-4 flex flex-col justify-between gap-3 transition"
+                  className="rounded-2xl bg-[#141418] border border-white/[0.08] hover:border-emerald-500/45 p-4 flex flex-col justify-between gap-3 transition"
                 >
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
@@ -395,7 +395,7 @@ export default function DominoLobby({
                         username={hostName}
                         avatarUrl={hostAvatar}
                         size="lg"
-                        ringClassName="border-[#e50914]/60"
+                        ringClassName="border-emerald-500/60"
                       />
                       <div className="min-w-0">
                         <p className="text-base font-bold text-white truncate">
@@ -434,7 +434,7 @@ export default function DominoLobby({
                       type="button"
                       disabled={Boolean(acceptingChallengeId)}
                       onClick={() => void onAcceptChallenge(room)}
-                      className="h-9 flex items-center justify-center gap-1.5 rounded-lg bg-[#e50914] hover:bg-[#cc0812] disabled:opacity-50 text-xs font-bold text-white transition"
+                      className="h-9 flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-bold text-white transition"
                     >
                       {isAccepting ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
