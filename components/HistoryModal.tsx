@@ -95,7 +95,7 @@ export default function HistoryModal({
         onClick={(e) => e.stopPropagation()}
         className={`w-full sm:max-w-xl max-h-[88vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-[#141418] border ${
           isPenalty
-            ? 'border-lime-500/30'
+            ? 'border-cyan-400/35'
             : isBasket
             ? 'border-orange-500/30'
             : isDomino
@@ -109,7 +109,7 @@ export default function HistoryModal({
               <p
                 className={`text-xs font-medium ${
                   isPenalty
-                    ? 'text-lime-400'
+                    ? 'text-cyan-400'
                     : isBasket
                     ? 'text-orange-400'
                     : isDomino
@@ -190,7 +190,7 @@ export default function HistoryModal({
               onClick={() => setActiveTab('penalty')}
               className={`h-10 rounded-lg text-[11px] sm:text-xs font-bold transition whitespace-nowrap px-1 ${
                 activeTab === 'penalty'
-                  ? 'bg-lime-500 text-[#0b0b0d] shadow-sm'
+                  ? 'bg-cyan-400 text-[#04111d] shadow-sm'
                   : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
               }`}
             >
@@ -204,11 +204,11 @@ export default function HistoryModal({
             {isPenalty ? (
               <>
                 <span className="text-[#a1a1aa]">
-                  Viktwa: <strong className="text-lime-400 font-mono">{penaltyWins}</strong>
+                  Viktwa: <strong className="text-cyan-400 font-mono">{penaltyWins}</strong>
                 </span>
                 <span className="text-[#a1a1aa]">
                   Total gòl:{' '}
-                  <strong className="font-mono tabular-nums text-amber-400">
+                  <strong className="font-mono tabular-nums text-sky-200">
                     {penaltyGoals}
                   </strong>
                 </span>
@@ -267,10 +267,10 @@ export default function HistoryModal({
                       : 'Egalite';
                   const resultClass =
                     item.result === 'win'
-                      ? 'text-lime-400'
+                      ? 'text-cyan-400'
                       : item.result === 'loss'
-                      ? 'text-[#e50914]'
-                      : 'text-amber-400';
+                      ? 'text-slate-400'
+                      : 'text-sky-200';
 
                   return (
                     <div
@@ -305,10 +305,10 @@ export default function HistoryModal({
                             <p
                               className={`font-mono tabular-nums text-sm font-bold ${
                                 item.netChange > 0
-                                  ? 'text-emerald-400'
+                                  ? 'text-cyan-400'
                                   : item.netChange < 0
-                                  ? 'text-[#e50914]'
-                                  : 'text-amber-400'
+                                  ? 'text-slate-400'
+                                  : 'text-sky-200'
                               }`}
                             >
                               {item.netChange > 0 ? '+' : ''}
@@ -323,7 +323,7 @@ export default function HistoryModal({
                             <p className="font-mono tabular-nums text-sm font-bold text-white">
                               {item.myScore} − {item.botScore}
                             </p>
-                            <p className="text-xs text-lime-400/90">Gratis</p>
+                            <p className="text-xs text-cyan-400/90">Gratis</p>
                           </>
                         )}
                       </div>

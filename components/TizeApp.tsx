@@ -2684,7 +2684,7 @@ export default function TizeApp() {
                     onClick={() => setActiveGameTab('penalty')}
                     className={`h-10 sm:min-w-[108px] px-2 sm:px-5 rounded-lg text-xs sm:text-sm font-bold transition whitespace-nowrap ${
                       activeGameTab === 'penalty'
-                        ? 'bg-lime-500 text-[#0b0b0d] shadow-sm'
+                        ? 'bg-cyan-400 text-[#04111d] shadow-sm shadow-cyan-500/30'
                         : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
                     }`}
                   >
