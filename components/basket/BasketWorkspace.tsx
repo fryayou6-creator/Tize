@@ -297,7 +297,10 @@ export default function BasketWorkspace({
                 prev &&
                 prev.id === myActiveRoom.id &&
                 prev.status === myActiveRoom.status &&
-                prev.guest_id === myActiveRoom.guest_id
+                prev.guest_id === myActiveRoom.guest_id &&
+                prev.started_at === myActiveRoom.started_at &&
+                prev.host_score === myActiveRoom.host_score &&
+                prev.guest_score === myActiveRoom.guest_score
               ) {
                 return prev;
               }
@@ -306,17 +309,35 @@ export default function BasketWorkspace({
             // Never overlap a challenge popup with an existing active room
             setPopupChallenge(null);
             setPopupError('');
+            if (myActiveRoom.status === 'playing' && viewRef.current === 'lobby') {
+              pendingConfirmRef.current = null;
+              setPendingConfirm(null);
+              setPrivateModalMode(null);
+              setPublicModalOpen(false);
+              setReadyActionError('');
+              setReadyActionBusy(false);
+              onlineSettledRef.current = false;
+              setOnlineForfeitReason(null);
+              setOnlineSettleError('');
+              setView('online_playing');
+            }
             return;
           }
 
-          setActiveOnlineRoom((prev) =>
-            prev &&
-            (prev.status === 'finished' ||
-              prev.status === 'forfeited' ||
-              prev.status === 'draw')
-              ? prev
-              : null
-          );
+          // Never wipe an active ready/playing room during a transient lobby poll;
+          // authoritative per-room watcher handles cancellations & closes.
+          if (viewRef.current !== 'online_playing') {
+            setActiveOnlineRoom((prev) =>
+              prev &&
+              (prev.status === 'finished' ||
+                prev.status === 'forfeited' ||
+                prev.status === 'draw' ||
+                prev.status === 'ready' ||
+                prev.status === 'playing')
+                ? prev
+                : null
+            );
+          }
         }
 
         // Auto-show popup for the newest eligible open public challenge on tab entry & refresh
@@ -514,6 +535,20 @@ export default function BasketWorkspace({
     };
 
     const unsub = subscribeToBasketRoom(activeOnlineRoomId, applyUpdate);
+
+    // Immediate initial sync on mount / status change so Guest never misses 'playing' or closed state
+    if (
+      activeOnlineRoomStatus === 'playing' &&
+      activeOnlineRoomRef.current &&
+      activeOnlineRoomRef.current.id === activeOnlineRoomId &&
+      viewRef.current !== 'online_playing'
+    ) {
+      applyUpdate(activeOnlineRoomRef.current);
+    }
+    void fetchBasketRoomById(activeOnlineRoomId).then((room) => {
+      if (active && room) applyUpdate(room);
+    });
+
     const pollMs = activeOnlineRoomStatus === 'playing' ? 3000 : 2000;
     const poll = window.setInterval(() => {
       void fetchBasketRoomById(activeOnlineRoomId).then((room) => {
@@ -683,16 +718,17 @@ export default function BasketWorkspace({
         setConfirmBusy(true);
         setConfirmError('');
 
-        void joinBasketRoom({ roomId: evt.roomId }).then((res) => {
+        void joinBasketRoom({ roomId: evt.roomId }).then(async (res) => {
           if (cancelled) return;
           if (!res.ok || !res.room) {
             const msg = res.error || 'Defi Basket sa a pa disponib ankò.';
-            void confirmChannelRef.current?.send({
+            await confirmChannelRef.current?.send({
               type: 'guest_join_failed',
               roomId: evt.roomId,
               guestId: uid,
               error: msg,
             });
+            if (cancelled) return;
             clearPending();
             setPopupError(msg);
             return;
@@ -701,12 +737,6 @@ export default function BasketWorkspace({
           if (typeof res.newBalance === 'number') {
             onBalanceUpdateRef.current(res.newBalance);
           }
-
-          void confirmChannelRef.current?.send({
-            type: 'guest_joined',
-            roomId: evt.roomId,
-            guestId: uid,
-          });
 
           setPublicChallenges((prev) => prev.filter((r) => r.id !== evt.roomId));
           setPopupChallenge(null);
@@ -717,9 +747,17 @@ export default function BasketWorkspace({
           setOnlineForfeitReason(null);
           setOnlineSettleError('');
           setReadyActionError('');
-          clearPending();
           setActiveOnlineRoom(res.room);
 
+          // Flush guest_joined BEFORE clearPending() tears down the confirm channel
+          await confirmChannelRef.current?.send({
+            type: 'guest_joined',
+            roomId: evt.roomId,
+            guestId: uid,
+          });
+          if (cancelled) return;
+
+          clearPending();
           if (res.room.status === 'playing') {
             setView('online_playing');
           }
@@ -792,6 +830,10 @@ export default function BasketWorkspace({
           if (latest.status === 'playing' && latest.guest_id === uid) {
             clearPending();
             hydrateProfiles([latest]);
+            onlineSettledRef.current = false;
+            setOnlineForfeitReason(null);
+            setOnlineSettleError('');
+            setReadyActionError('');
             setActiveOnlineRoom(latest);
             setView('online_playing');
             return;
@@ -1138,6 +1180,38 @@ export default function BasketWorkspace({
   const handleOnlineScoreSnapshot = useCallback((hostScore: number, guestScore: number) => {
     liveOnlineScoreRef.current = { hostScore, guestScore };
   }, []);
+
+  const handleRequestOnlineRoomSync = useCallback(() => {
+    const roomId = activeOnlineRoomRef.current?.id;
+    if (!roomId) return;
+    void fetchBasketRoomById(roomId).then((fresh) => {
+      if (!fresh) return;
+      if (activeOnlineRoomRef.current?.id !== fresh.id) return;
+      hydrateProfiles([fresh]);
+      setActiveOnlineRoom(fresh);
+      if (
+        fresh.status === 'finished' ||
+        fresh.status === 'forfeited' ||
+        fresh.status === 'draw'
+      ) {
+        onlineSettledRef.current = true;
+        recordOnlineRoomResult(fresh);
+        const uid = myUserIdRef.current;
+        if (uid && supabase && !fresh.is_free) {
+          void supabase
+            .from('profiles')
+            .select('balance')
+            .eq('id', uid)
+            .maybeSingle()
+            .then(({ data }) => {
+              if (data && typeof data.balance === 'number') {
+                onBalanceUpdateRef.current(Math.round(data.balance));
+              }
+            });
+        }
+      }
+    });
+  }, [hydrateProfiles, recordOnlineRoomResult]);
 
   const handleMatchFinished = useCallback(
     (summary: BasketFinishedSummary) => {
@@ -1527,6 +1601,7 @@ export default function BasketWorkspace({
         onExitToLobby={handleExitOnlineToLobby}
         onFinishMatch={handleFinishOnlineMatch}
         onScoreSnapshot={handleOnlineScoreSnapshot}
+        onRequestRoomSync={handleRequestOnlineRoomSync}
       />
     );
   }

@@ -380,3 +380,63 @@ export function computeBallisticShotFromCharge(
 export function createBasketHistoryId(): string {
   return `bsk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
+
+/**
+ * Deterministic 32-bit match seed shared by Host & Guest using the room ID
+ * and server started_at timestamp (zero DB schema change required).
+ */
+export function deriveBasketMatchSeed(roomId: string, startedAt?: string | null): number {
+  const input = `${roomId}:${startedAt || '0'}`;
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) || 1;
+}
+
+export type BasketOnlineSfxCode =
+  | 'd' // dribble / floor bounce
+  | 'r' // rim clank
+  | 'b' // backboard hit
+  | 'j' // jump
+  | 'sh' // host shot release
+  | 'sg' // guest shot release
+  | 'st'; // steal
+
+export interface BasketOnlinePopPacket {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+}
+
+export interface BasketOnlineInputPacket {
+  seq: number;
+  left: boolean;
+  right: boolean;
+  shootHeld: boolean;
+  jumpSeq: number;
+  releaseSeq: number;
+  tapSeq: number;
+}
+
+export interface BasketOnlineStatePacket {
+  seq: number;
+  seed: number;
+  dur: number;
+  h: [number, number, number, number, number, number, number, number, number]; // x, y, vx, facing, grounded, shootAnim, charging, chargePower, vy
+  g: [number, number, number, number, number, number, number, number, number];
+  b: [number, number, number, number, number, number, number]; // x, y, vx, vy, spin, owner(0/1/2), shotVal
+  hs: number;
+  gs: number;
+  tl: number;
+  sd: number;
+  en: number;
+  nl: number;
+  nr: number;
+  el: number;
+  pops?: BasketOnlinePopPacket[];
+  sfx?: BasketOnlineSfxCode[];
+}
+

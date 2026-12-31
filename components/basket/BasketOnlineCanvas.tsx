@@ -13,9 +13,14 @@ import {
   VolumeX,
 } from 'lucide-react';
 import {
+  BasketOnlineInputPacket,
+  BasketOnlinePopPacket,
+  BasketOnlineSfxCode,
+  BasketOnlineStatePacket,
   BasketRoom,
   computeBallisticShotFromCharge,
   COURT,
+  deriveBasketMatchSeed,
   formatBasketClock,
 } from '@/lib/basket';
 import {
@@ -51,6 +56,7 @@ interface BasketOnlineCanvasProps {
   onExitToLobby: () => void;
   onFinishMatch: (hostScore: number, guestScore: number) => void;
   onScoreSnapshot?: (hostScore: number, guestScore: number) => void;
+  onRequestRoomSync?: () => void;
 }
 
 interface Actor {
@@ -101,21 +107,6 @@ interface PlayerInputState {
   shootActionTap: boolean;
 }
 
-interface NetworkStatePacket {
-  h: [number, number, number, number, number, number, number, number, number]; // x, y, vx, facing, grounded, shootAnim, charging, chargePower, vy
-  g: [number, number, number, number, number, number, number, number, number];
-  b: [number, number, number, number, number, number, number]; // x, y, vx, vy, spin, owner(0/1/2), shotVal
-  hs: number;
-  gs: number;
-  tl: number;
-  sd: number;
-  en: number;
-  nl: number;
-  nr: number;
-  el: number;
-  pop?: { x: number; y: number; text: string; color: string };
-}
-
 interface OnlineSim {
   host: Actor;
   guest: Actor;
@@ -137,7 +128,8 @@ interface OnlineSim {
   lastBuzzerSec: number;
   lastDribbleAt: number;
   lastRimSoundAt: number;
-  pendingNetPop?: { x: number; y: number; text: string; color: string };
+  pendingNetPops: BasketOnlinePopPacket[];
+  pendingNetSfx: BasketOnlineSfxCode[];
 }
 
 function createInitialOnlineSim(): OnlineSim {
@@ -200,6 +192,8 @@ function createInitialOnlineSim(): OnlineSim {
     lastBuzzerSec: 6,
     lastDribbleAt: 0,
     lastRimSoundAt: 0,
+    pendingNetPops: [],
+    pendingNetSfx: [],
   };
 }
 
@@ -284,6 +278,7 @@ export default function BasketOnlineCanvas({
   onExitToLobby,
   onFinishMatch,
   onScoreSnapshot,
+  onRequestRoomSync,
 }: BasketOnlineCanvasProps) {
   const isHost = room.host_id === myUserId;
   const myRole: 'host' | 'guest' = isHost ? 'host' : 'guest';
@@ -291,6 +286,7 @@ export default function BasketOnlineCanvas({
   const opponentName = isHost
     ? room.guest_username || 'Advèsè'
     : room.host_username || 'Advèsè';
+  const matchSeed = deriveBasketMatchSeed(room.id, room.started_at);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const simRef = useRef<OnlineSim>(createInitialOnlineSim());
@@ -311,10 +307,30 @@ export default function BasketOnlineCanvas({
     shootActionTap: false,
   });
   const channelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(null);
+  const channelSubscribedRef = useRef(false);
+  const pendingInputPacketRef = useRef<BasketOnlineInputPacket | null>(null);
+  const guestInputSeqRef = useRef(0);
+  const guestJumpSeqRef = useRef(0);
+  const guestReleaseSeqRef = useRef(0);
+  const guestTapSeqRef = useRef(0);
+  const hostLastInputSeqRef = useRef(0);
+  const hostLastJumpSeqRef = useRef(0);
+  const hostLastReleaseSeqRef = useRef(0);
+  const hostLastTapSeqRef = useRef(0);
+  const stateSeqRef = useRef(0);
+  const guestLastStateSeqRef = useRef(0);
+  const guestHasSyncedRef = useRef(isHost);
+  const forceStateEmitRef = useRef<(() => void) | null>(null);
+  const activeLeftPointerRef = useRef<number | null>(null);
+  const activeRightPointerRef = useRef<number | null>(null);
+  const activeShootPointerRef = useRef<number | null>(null);
+
   const onFinishMatchRef = useRef(onFinishMatch);
   const onScoreSnapshotRef = useRef(onScoreSnapshot);
+  const onRequestRoomSyncRef = useRef(onRequestRoomSync);
   const opponentNameRef = useRef(opponentName);
   const reportedRef = useRef(false);
+  const endRetryTimersRef = useRef<number[]>([]);
 
   const [hud, setHud] = useState({
     hostScore: room.host_score,
@@ -324,6 +340,7 @@ export default function BasketOnlineCanvas({
     suddenDeath: false,
     possession: 'center' as 'host' | 'guest' | 'center',
     isCharging: false,
+    syncing: !isHost,
   });
 
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadBasketSoundEnabled());
@@ -340,8 +357,9 @@ export default function BasketOnlineCanvas({
   useEffect(() => {
     onFinishMatchRef.current = onFinishMatch;
     onScoreSnapshotRef.current = onScoreSnapshot;
+    onRequestRoomSyncRef.current = onRequestRoomSync;
     opponentNameRef.current = opponentName;
-  }, [onFinishMatch, onScoreSnapshot, opponentName]);
+  }, [onFinishMatch, onScoreSnapshot, onRequestRoomSync, opponentName]);
 
   const handleToggleSound = () => {
     setSoundEnabled((prev) => {
@@ -355,49 +373,145 @@ export default function BasketOnlineCanvas({
     });
   };
 
-  // Helper: guest pushes current input snapshot to host immediately
-  const sendGuestInput = (overrides?: Partial<PlayerInputState>) => {
-    if (isHost || !channelRef.current) return;
-    const inp = localInputRef.current;
-    void channelRef.current.send({
-      type: 'broadcast',
-      event: 'basket:input',
-      payload: {
+  // Helper: guest pushes sequenced input snapshot to host immediately
+  // (buffers latest snapshot if channel is still subscribing so zero taps are dropped).
+  const sendGuestInputRef = useRef<(overrides?: Partial<PlayerInputState>) => void>(() => {});
+  useEffect(() => {
+    sendGuestInputRef.current = (overrides?: Partial<PlayerInputState>) => {
+      if (isHost) return;
+      const inp = localInputRef.current;
+      if (overrides?.jumpPressed) guestJumpSeqRef.current += 1;
+      if (overrides?.shootReleased) guestReleaseSeqRef.current += 1;
+      if (overrides?.shootActionTap) guestTapSeqRef.current += 1;
+      const pkt: BasketOnlineInputPacket = {
+        seq: ++guestInputSeqRef.current,
         left: inp.left,
         right: inp.right,
         shootHeld: inp.shootHeld,
-        jumpPressed: overrides?.jumpPressed ?? false,
-        shootReleased: overrides?.shootReleased ?? false,
-        shootActionTap: overrides?.shootActionTap ?? false,
-      },
-    });
+        jumpSeq: guestJumpSeqRef.current,
+        releaseSeq: guestReleaseSeqRef.current,
+        tapSeq: guestTapSeqRef.current,
+      };
+      if (!channelRef.current || !channelSubscribedRef.current) {
+        pendingInputPacketRef.current = pkt;
+        return;
+      }
+      void channelRef.current.send({
+        type: 'broadcast',
+        event: 'basket:input',
+        payload: pkt,
+      });
+    };
+  }, [isHost]);
+
+  const sendGuestInput = (overrides?: Partial<PlayerInputState>) => {
+    sendGuestInputRef.current(overrides);
   };
+
+  // Trigger an authoritative DB room refresh once when entering the match arena
+  useEffect(() => {
+    if (!isActiveTab || isMatchOver) return;
+    onRequestRoomSyncRef.current?.();
+  }, [isActiveTab, isMatchOver, room.id]);
 
   // Realtime Broadcast channel strictly scoped to this Basket room ID
   useEffect(() => {
     if (!isActiveTab || !supabase || isMatchOver) return;
     const client = supabase;
+    let cancelled = false;
+    channelSubscribedRef.current = false;
+    pendingInputPacketRef.current = null;
+    hostLastInputSeqRef.current = 0;
+    hostLastJumpSeqRef.current = 0;
+    hostLastReleaseSeqRef.current = 0;
+    hostLastTapSeqRef.current = 0;
+    guestLastStateSeqRef.current = 0;
+    guestHasSyncedRef.current = isHost;
+
     const channel = client.channel(`basket-match-${room.id}`, {
-      config: { broadcast: { self: false } },
+      config: { broadcast: { self: false, ack: false } },
     });
     channelRef.current = channel;
 
+    const playSfxCode = (code: BasketOnlineSfxCode) => {
+      const enabled = soundEnabledRef.current;
+      switch (code) {
+        case 'd':
+          playBasketDribble(enabled);
+          break;
+        case 'r':
+          playBasketRimClank(enabled);
+          break;
+        case 'b':
+          playBasketBackboardHit(enabled);
+          break;
+        case 'j':
+          playBeep(175, 0.05, 'sine', 0.025, enabled);
+          break;
+        case 'sh':
+          playBeep(410, 0.08, 'sine', 0.05, enabled);
+          break;
+        case 'sg':
+          playBeep(340, 0.08, 'sine', 0.05, enabled);
+          break;
+        case 'st':
+          playBeep(480, 0.075, 'triangle', 0.065, enabled);
+          break;
+      }
+    };
+
+    const sendSyncRequest = () => {
+      if (cancelled || isHost || !channelSubscribedRef.current) return;
+      void channel.send({
+        type: 'broadcast',
+        event: 'basket:sync_request',
+        payload: { role: 'guest', sentAt: Date.now() },
+      });
+    };
+
     if (isHost) {
+      channel.on('broadcast', { event: 'basket:sync_request' }, () => {
+        if (cancelled) return;
+        forceStateEmitRef.current?.();
+      });
+
       channel.on('broadcast', { event: 'basket:input' }, ({ payload }) => {
-        if (!payload || typeof payload !== 'object') return;
-        const p = payload as Record<string, unknown>;
-        remoteInputRef.current.left = Boolean(p.left);
-        remoteInputRef.current.right = Boolean(p.right);
-        remoteInputRef.current.shootHeld = Boolean(p.shootHeld);
-        if (p.jumpPressed) remoteInputRef.current.jumpPressed = true;
-        if (p.shootReleased) remoteInputRef.current.shootReleased = true;
-        if (p.shootActionTap) remoteInputRef.current.shootActionTap = true;
+        if (cancelled || !payload || typeof payload !== 'object') return;
+        const p = payload as Partial<BasketOnlineInputPacket>;
+        const seq = typeof p.seq === 'number' ? p.seq : 0;
+        if (seq > 0 && seq < hostLastInputSeqRef.current) {
+          // Ignore stale out-of-order movement/hold state, while still checking edge seqs below
+        } else {
+          if (seq > 0) hostLastInputSeqRef.current = seq;
+          remoteInputRef.current.left = Boolean(p.left);
+          remoteInputRef.current.right = Boolean(p.right);
+          remoteInputRef.current.shootHeld = Boolean(p.shootHeld);
+        }
+        if (typeof p.jumpSeq === 'number' && p.jumpSeq > hostLastJumpSeqRef.current) {
+          hostLastJumpSeqRef.current = p.jumpSeq;
+          remoteInputRef.current.jumpPressed = true;
+        }
+        if (typeof p.releaseSeq === 'number' && p.releaseSeq > hostLastReleaseSeqRef.current) {
+          hostLastReleaseSeqRef.current = p.releaseSeq;
+          remoteInputRef.current.shootReleased = true;
+        }
+        if (typeof p.tapSeq === 'number' && p.tapSeq > hostLastTapSeqRef.current) {
+          hostLastTapSeqRef.current = p.tapSeq;
+          remoteInputRef.current.shootActionTap = true;
+        }
       });
     } else {
       channel.on('broadcast', { event: 'basket:state' }, ({ payload }) => {
-        if (!payload || typeof payload !== 'object') return;
-        const pkt = payload as NetworkStatePacket;
+        if (cancelled || !payload || typeof payload !== 'object') return;
+        const pkt = payload as BasketOnlineStatePacket;
+        // Ignore stale out-of-order snapshots (allow seq 0/unsequenced gracefully)
+        if (typeof pkt.seq === 'number' && pkt.seq > 0) {
+          if (pkt.seq <= guestLastStateSeqRef.current) return;
+          guestLastStateSeqRef.current = pkt.seq;
+        }
+        guestHasSyncedRef.current = true;
         const sim = simRef.current;
+
         if (Array.isArray(pkt.h) && pkt.h.length >= 9) {
           sim.host.x = pkt.h[0];
           sim.host.y = pkt.h[1];
@@ -445,6 +559,7 @@ export default function BasketOnlineCanvas({
         sim.netSway.left = pkt.nl;
         sim.netSway.right = pkt.nr;
         sim.elapsed = pkt.el;
+
         if (pkt.tl > 0 && pkt.tl <= 5) {
           const ceilSec = Math.ceil(pkt.tl);
           if (ceilSec < sim.lastBuzzerSec) {
@@ -452,51 +567,119 @@ export default function BasketOnlineCanvas({
             playBasketBuzzerTick(soundEnabledRef.current);
           }
         }
+
+        if (Array.isArray(pkt.sfx)) {
+          for (const code of pkt.sfx) {
+            playSfxCode(code);
+          }
+        }
+
+        if (Array.isArray(pkt.pops)) {
+          for (const pop of pkt.pops) {
+            if (!pop || !pop.text) continue;
+            if (pop.text.includes('+3')) {
+              sim.flashAlpha = 0.24;
+              sim.flashColor = '#fde047';
+              playBasketSwish(
+                soundEnabledRef.current,
+                true,
+                pop.text.includes('SWISH'),
+                pop.x > COURT.centerX
+              );
+            } else if (pop.text.includes('+2')) {
+              const isSwish = pop.text.includes('SWISH');
+              if (isSwish && pop.x < COURT.centerX) {
+                sim.flashAlpha = 0.12;
+                sim.flashColor = '#86efac';
+              }
+              playBasketSwish(
+                soundEnabledRef.current,
+                false,
+                isSwish,
+                pop.x > COURT.centerX
+              );
+            }
+            if (sim.pops.length >= MAX_ONLINE_BASKET_POPS) {
+              sim.pops.shift();
+            }
+            sim.pops.push({
+              x: pop.x,
+              y: pop.y,
+              text: pop.text,
+              color: pop.color,
+              life: 1.05,
+              maxLife: 1.05,
+            });
+          }
+        }
+
         if (sim.ended && !wasEnded) {
           sim.flashAlpha = 0;
           playBasketWhistle(soundEnabledRef.current);
-        }
-        if (pkt.pop && pkt.pop.text) {
-          if (pkt.pop.text.includes('+3')) {
-            sim.flashAlpha = 0.24;
-            sim.flashColor = '#fde047';
-            playBasketSwish(
-              soundEnabledRef.current,
-              true,
-              pkt.pop.text.includes('SWISH'),
-              pkt.pop.x > COURT.centerX
-            );
-          } else if (pkt.pop.text.includes('+2')) {
-            const isSwish = pkt.pop.text.includes('SWISH');
-            if (isSwish && pkt.pop.x < COURT.centerX) {
-              sim.flashAlpha = 0.12;
-              sim.flashColor = '#86efac';
-            }
-            playBasketSwish(
-              soundEnabledRef.current,
-              false,
-              isSwish,
-              pkt.pop.x > COURT.centerX
-            );
-          }
-          if (sim.pops.length >= MAX_ONLINE_BASKET_POPS) {
-            sim.pops.shift();
-          }
-          sim.pops.push({
-            x: pkt.pop.x,
-            y: pkt.pop.y,
-            text: pkt.pop.text,
-            color: pkt.pop.color,
-            life: 1.05,
-            maxLife: 1.05,
-          });
+          onScoreSnapshotRef.current?.(sim.hostScore, sim.guestScore);
+          onRequestRoomSyncRef.current?.();
         }
       });
     }
 
-    channel.subscribe();
+    // Retry initial sync request for Guest until first state snapshot arrives
+    let syncRetryId: number | null = null;
+    // Heartbeat held directional/shoot state on Guest so packet drops never freeze or stick inputs
+    let inputHeartbeatId: number | null = null;
+
+    channel.subscribe((status) => {
+      if (cancelled) return;
+      if (status === 'SUBSCRIBED') {
+        channelSubscribedRef.current = true;
+        if (isHost) {
+          forceStateEmitRef.current?.();
+        } else {
+          sendSyncRequest();
+          if (pendingInputPacketRef.current) {
+            const buffered = pendingInputPacketRef.current;
+            pendingInputPacketRef.current = null;
+            void channel.send({
+              type: 'broadcast',
+              event: 'basket:input',
+              payload: buffered,
+            });
+          }
+          if (syncRetryId === null) {
+            syncRetryId = window.setInterval(() => {
+              if (cancelled || guestHasSyncedRef.current) {
+                if (syncRetryId !== null) {
+                  window.clearInterval(syncRetryId);
+                  syncRetryId = null;
+                }
+                return;
+              }
+              sendSyncRequest();
+            }, 700);
+          }
+        }
+      }
+    });
+
+    if (!isHost) {
+      inputHeartbeatId = window.setInterval(() => {
+        if (cancelled || !channelSubscribedRef.current) return;
+        const inp = localInputRef.current;
+        if (inp.left || inp.right || inp.shootHeld) {
+          sendGuestInputRef.current();
+        }
+      }, 95);
+    }
 
     return () => {
+      cancelled = true;
+      channelSubscribedRef.current = false;
+      pendingInputPacketRef.current = null;
+      if (syncRetryId !== null) window.clearInterval(syncRetryId);
+      if (inputHeartbeatId !== null) window.clearInterval(inputHeartbeatId);
+      for (const tid of endRetryTimersRef.current) {
+        window.clearTimeout(tid);
+      }
+      endRetryTimersRef.current = [];
       channelRef.current = null;
       void client.removeChannel(channel);
     };
@@ -508,19 +691,7 @@ export default function BasketOnlineCanvas({
 
     const input = localInputRef.current;
     const emitInput = (overrides?: Partial<PlayerInputState>) => {
-      if (isHost || !channelRef.current) return;
-      void channelRef.current.send({
-        type: 'broadcast',
-        event: 'basket:input',
-        payload: {
-          left: input.left,
-          right: input.right,
-          shootHeld: input.shootHeld,
-          jumpPressed: overrides?.jumpPressed ?? false,
-          shootReleased: overrides?.shootReleased ?? false,
-          shootActionTap: overrides?.shootActionTap ?? false,
-        },
-      });
+      sendGuestInputRef.current(overrides);
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -574,9 +745,13 @@ export default function BasketOnlineCanvas({
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      const hadHeld = input.left || input.right || input.shootHeld;
       input.left = false;
       input.right = false;
       input.shootHeld = false;
+      if (hadHeld && !isHost) {
+        sendGuestInputRef.current();
+      }
     };
   }, [isActiveTab, isHost, isMatchOver]);
 
@@ -609,13 +784,27 @@ export default function BasketOnlineCanvas({
         sim.pops.shift();
       }
       sim.pops.push({ x, y, text, color, life: 1.05, maxLife: 1.05 });
-      sim.pendingNetPop = { x, y, text, color };
+      if (sim.pendingNetPops.length >= 6) {
+        sim.pendingNetPops.shift();
+      }
+      sim.pendingNetPops.push({ x, y, text, color });
+    };
+
+    const pushSfx = (sim: OnlineSim, code: BasketOnlineSfxCode) => {
+      if (sim.pendingNetSfx.length < 8 && !sim.pendingNetSfx.includes(code)) {
+        sim.pendingNetSfx.push(code);
+      }
     };
 
     const emitStatePacket = (sim: OnlineSim) => {
       const ch = channelRef.current;
-      if (!isHost || !ch) return;
-      const pkt: NetworkStatePacket = {
+      if (!isHost || !ch || !channelSubscribedRef.current) return;
+      const pops = sim.pendingNetPops.length > 0 ? sim.pendingNetPops.splice(0) : undefined;
+      const sfx = sim.pendingNetSfx.length > 0 ? sim.pendingNetSfx.splice(0) : undefined;
+      const pkt: BasketOnlineStatePacket = {
+        seq: ++stateSeqRef.current,
+        seed: matchSeed,
+        dur: COURT.matchDurationSec,
         h: [
           Math.round(sim.host.x * 10) / 10,
           Math.round(sim.host.y * 10) / 10,
@@ -655,10 +844,14 @@ export default function BasketOnlineCanvas({
         nl: Math.round(sim.netSway.left * 100) / 100,
         nr: Math.round(sim.netSway.right * 100) / 100,
         el: Math.round(sim.elapsed * 100) / 100,
-        pop: sim.pendingNetPop,
+        pops,
+        sfx,
       };
-      sim.pendingNetPop = undefined;
       void ch.send({ type: 'broadcast', event: 'basket:state', payload: pkt });
+    };
+
+    forceStateEmitRef.current = () => {
+      emitStatePacket(simRef.current);
     };
 
     const finishMatch = (sim: OnlineSim) => {
@@ -668,6 +861,13 @@ export default function BasketOnlineCanvas({
       sim.ball.trail = [];
       sim.flashAlpha = 0;
       emitStatePacket(sim);
+      // Retry final end-of-match packet twice in case Guest misses a single broadcast frame
+      for (const delayMs of [300, 750]) {
+        const tid = window.setTimeout(() => {
+          emitStatePacket(simRef.current);
+        }, delayMs);
+        endRetryTimersRef.current.push(tid);
+      }
       playBasketWhistle(soundEnabledRef.current);
       if (!reportedRef.current) {
         reportedRef.current = true;
@@ -725,6 +925,7 @@ export default function BasketOnlineCanvas({
       actor.chargeDir = 1;
       actor.shootAnim = 0.3;
       playBeep(shootsRight ? 410 : 340, 0.08, 'sine', 0.05, soundEnabledRef.current);
+      pushSfx(sim, shootsRight ? 'sh' : 'sg');
     };
 
     const collideCircleWithRim = (ball: BallState, rimX: number, rimY: number) => {
@@ -749,6 +950,7 @@ export default function BasketOnlineCanvas({
           if (nowSim.elapsed - nowSim.lastRimSoundAt > 0.09) {
             nowSim.lastRimSoundAt = nowSim.elapsed;
             playBasketRimClank(soundEnabledRef.current);
+            pushSfx(nowSim, 'r');
           }
         }
       }
@@ -783,6 +985,7 @@ export default function BasketOnlineCanvas({
           if (nowSim.elapsed - nowSim.lastRimSoundAt > 0.08) {
             nowSim.lastRimSoundAt = nowSim.elapsed;
             playBasketBackboardHit(soundEnabledRef.current);
+            pushSfx(nowSim, 'b');
           }
         }
       }
@@ -819,6 +1022,7 @@ export default function BasketOnlineCanvas({
         actor.vy = COURT.playerJumpVy;
         actor.grounded = false;
         playBeep(175, 0.05, 'sine', 0.025, soundEnabledRef.current);
+        pushSfx(sim, 'j');
       }
 
       if (sim.ball.owner === role) {
@@ -856,6 +1060,7 @@ export default function BasketOnlineCanvas({
             opp.chargePower = 0;
             addPop(sim, actor.x, actor.y - 74, 'VÒLÈ!', role === 'host' ? '#fbbf24' : '#67e8f9');
             playBeep(480, 0.075, 'triangle', 0.065, soundEnabledRef.current);
+            pushSfx(sim, 'st');
           }
         }
       }
@@ -888,6 +1093,7 @@ export default function BasketOnlineCanvas({
           if (Math.abs(sim.ball.vy) > 95 && sim.elapsed - sim.lastDribbleAt > 0.14) {
             sim.lastDribbleAt = sim.elapsed;
             playBasketDribble(soundEnabledRef.current);
+            pushSfx(sim, 'd');
           }
           sim.ball.vy = -Math.abs(sim.ball.vy) * 0.45;
           sim.ball.vx *= 0.82;
@@ -1040,6 +1246,7 @@ export default function BasketOnlineCanvas({
           if (Math.abs(ball.vy) > 90 && sim.elapsed - sim.lastDribbleAt > 0.12) {
             sim.lastDribbleAt = sim.elapsed;
             playBasketDribble(soundEnabledRef.current);
+            pushSfx(sim, 'd');
           }
           ball.vy = Math.abs(ball.vy) > 90 ? -Math.abs(ball.vy) * 0.72 : 0;
           ball.vx *= 0.87;
@@ -1143,6 +1350,47 @@ export default function BasketOnlineCanvas({
 
     const stepGuestVisuals = (dt: number) => {
       const sim = simRef.current;
+      if (guestHasSyncedRef.current && !sim.ended) {
+        sim.elapsed += dt;
+        sim.timeLeft = Math.max(0, sim.timeLeft - dt);
+        sim.netSway.left *= Math.pow(0.09, dt);
+        sim.netSway.right *= Math.pow(0.09, dt);
+
+        // Gentle bounded prediction between 25Hz Host snapshots so Guest stays silky smooth
+        for (const actor of [sim.host, sim.guest]) {
+          actor.shootAnim = Math.max(0, actor.shootAnim - dt);
+          if (actor.charging) {
+            actor.chargePower = Math.min(1, Math.max(0.1, actor.chargePower + actor.chargeDir * dt * 1.18));
+            if (actor.chargePower >= 1) actor.chargeDir = -1;
+            else if (actor.chargePower <= 0.1) actor.chargeDir = 1;
+          }
+          const minX = COURT.leftWallX + COURT.playerRadius + 14;
+          const maxX = COURT.rightWallX - COURT.playerRadius - 14;
+          actor.x = Math.max(minX, Math.min(maxX, actor.x + actor.vx * dt * 0.65));
+          if (!actor.grounded) {
+            actor.vy += COURT.gravityPlayer * dt;
+            actor.y = Math.min(COURT.floorY, actor.y + actor.vy * dt * 0.65);
+            if (actor.y >= COURT.floorY) {
+              actor.y = COURT.floorY;
+              actor.vy = 0;
+              actor.grounded = true;
+            }
+          }
+        }
+        if (sim.ball.owner === null) {
+          sim.ball.prevY = sim.ball.y;
+          sim.ball.vy += COURT.gravityBall * dt * 0.65;
+          sim.ball.x = Math.max(
+            COURT.leftWallX + COURT.ballRadius,
+            Math.min(COURT.rightWallX - COURT.ballRadius, sim.ball.x + sim.ball.vx * dt * 0.65)
+          );
+          sim.ball.y = Math.max(
+            12 + COURT.ballRadius,
+            Math.min(COURT.floorY - COURT.ballRadius, sim.ball.y + sim.ball.vy * dt * 0.65)
+          );
+          sim.ball.spin += sim.ball.vx * 0.02 * dt;
+        }
+      }
       if (sim.flashAlpha > 0) {
         sim.flashAlpha = Math.max(0, sim.flashAlpha - dt * 1.15);
       }
@@ -1459,7 +1707,7 @@ export default function BasketOnlineCanvas({
       if (isHost) {
         stepHostPhysics(dt);
         netTimer += dt;
-        if (netTimer >= 0.05) {
+        if (netTimer >= 0.04) {
           netTimer = 0;
           emitStatePacket(simRef.current);
         }
@@ -1482,6 +1730,7 @@ export default function BasketOnlineCanvas({
           suddenDeath: s.suddenDeath,
           possession: s.ball.owner ?? 'center',
           isCharging: myRole === 'host' ? s.host.charging : s.guest.charging,
+          syncing: !isHost && !guestHasSyncedRef.current,
         });
       }
 
@@ -1493,12 +1742,15 @@ export default function BasketOnlineCanvas({
     rafId = window.requestAnimationFrame(tick);
     return () => {
       cancelled = true;
+      forceStateEmitRef.current = null;
       window.cancelAnimationFrame(rafId);
       activeSim.pops = [];
       activeSim.ball.trail = [];
+      activeSim.pendingNetPops = [];
+      activeSim.pendingNetSfx = [];
       activeSim.flashAlpha = 0;
     };
-  }, [isActiveTab, isHost, isMatchOver, myRole]);
+  }, [isActiveTab, isHost, isMatchOver, matchSeed, myRole]);
 
   const setDirInput = (dir: 'left' | 'right', active: boolean) => {
     if (localInputRef.current[dir] !== active) {
@@ -1513,9 +1765,11 @@ export default function BasketOnlineCanvas({
   };
 
   const handleShootDown = () => {
-    localInputRef.current.shootHeld = true;
-    localInputRef.current.shootActionTap = true;
-    sendGuestInput({ shootActionTap: true });
+    if (!localInputRef.current.shootHeld) {
+      localInputRef.current.shootHeld = true;
+      localInputRef.current.shootActionTap = true;
+      sendGuestInput({ shootActionTap: true });
+    }
   };
 
   const handleShootUp = () => {
@@ -1553,7 +1807,9 @@ export default function BasketOnlineCanvas({
 
           <div className="flex items-center gap-3 sm:gap-5">
             <div className="text-center min-w-[46px]">
-              <p className="text-[11px] font-semibold text-orange-400">Ou</p>
+              <p className={`text-[11px] font-semibold ${isHost ? 'text-orange-400' : 'text-sky-400'}`}>
+                Ou
+              </p>
               <p className="font-mono tabular-nums text-2xl font-black leading-none text-white">
                 {myScore}
               </p>
@@ -1576,7 +1832,7 @@ export default function BasketOnlineCanvas({
             </div>
 
             <div className="text-center min-w-[46px]">
-              <p className="text-[11px] font-semibold text-sky-400 truncate max-w-[74px]">
+              <p className={`text-[11px] font-semibold truncate max-w-[74px] ${isHost ? 'text-sky-400' : 'text-orange-400'}`}>
                 {opponentName}
               </p>
               <p className="font-mono tabular-nums text-2xl font-black leading-none text-white">
@@ -1610,7 +1866,14 @@ export default function BasketOnlineCanvas({
             aria-label="Teren Basket 1v1 Anliy"
           />
 
-          {!isMatchOver && hud.possession === myRole && !hud.isCharging && (
+          {!isMatchOver && hud.syncing && (
+            <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded-lg bg-[#0f172a]/80 px-2.5 py-1 text-[10px] font-bold text-amber-300 whitespace-nowrap backdrop-blur-sm inline-flex items-center gap-1.5">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              <span>Ap senkronize match la...</span>
+            </div>
+          )}
+
+          {!isMatchOver && !hud.syncing && hud.possession === myRole && !hud.isCharging && (
             <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded-lg bg-[#0f172a]/75 px-2.5 py-1 text-[10px] font-bold text-white whitespace-nowrap backdrop-blur-sm">
               Kenbe &laquo;Tire&raquo; epi lage nan zòn vèt la
             </div>
@@ -1641,14 +1904,16 @@ export default function BasketOnlineCanvas({
 
                 <div className="my-4 py-3 px-4 rounded-xl bg-[#0b0b0d] border border-white/[0.08] flex items-center justify-center gap-6">
                   <div>
-                    <p className="text-xs text-orange-400 font-medium">Ou</p>
+                    <p className={`text-xs font-medium ${isHost ? 'text-orange-400' : 'text-sky-400'}`}>
+                      Ou
+                    </p>
                     <p className="font-mono tabular-nums text-3xl font-black text-white">
                       {myScore}
                     </p>
                   </div>
                   <span className="text-[#52525b] font-bold">−</span>
                   <div>
-                    <p className="text-xs text-sky-400 font-medium truncate max-w-[84px]">
+                    <p className={`text-xs font-medium truncate max-w-[84px] ${isHost ? 'text-sky-400' : 'text-orange-400'}`}>
                       {opponentName}
                     </p>
                     <p className="font-mono tabular-nums text-3xl font-black text-white">
@@ -1712,11 +1977,24 @@ export default function BasketOnlineCanvas({
             type="button"
             onPointerDown={(e) => {
               e.preventDefault();
+              activeLeftPointerRef.current = e.pointerId;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore browsers without pointer capture
+              }
               setDirInput('left', true);
             }}
-            onPointerUp={() => setDirInput('left', false)}
-            onPointerCancel={() => setDirInput('left', false)}
-            onPointerLeave={() => setDirInput('left', false)}
+            onPointerUp={(e) => {
+              if (activeLeftPointerRef.current === e.pointerId || activeLeftPointerRef.current === null) {
+                activeLeftPointerRef.current = null;
+                setDirInput('left', false);
+              }
+            }}
+            onPointerCancel={() => {
+              activeLeftPointerRef.current = null;
+              setDirInput('left', false);
+            }}
             className="touch-none select-none h-14 min-w-0 px-1.5 rounded-2xl border border-white/15 bg-[#141418] active:bg-orange-500/25 active:border-orange-400 text-white flex flex-col items-center justify-center gap-0.5 transition"
             aria-label="Ale a gòch"
           >
@@ -1728,11 +2006,24 @@ export default function BasketOnlineCanvas({
             type="button"
             onPointerDown={(e) => {
               e.preventDefault();
+              activeRightPointerRef.current = e.pointerId;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore browsers without pointer capture
+              }
               setDirInput('right', true);
             }}
-            onPointerUp={() => setDirInput('right', false)}
-            onPointerCancel={() => setDirInput('right', false)}
-            onPointerLeave={() => setDirInput('right', false)}
+            onPointerUp={(e) => {
+              if (activeRightPointerRef.current === e.pointerId || activeRightPointerRef.current === null) {
+                activeRightPointerRef.current = null;
+                setDirInput('right', false);
+              }
+            }}
+            onPointerCancel={() => {
+              activeRightPointerRef.current = null;
+              setDirInput('right', false);
+            }}
             className="touch-none select-none h-14 min-w-0 px-1.5 rounded-2xl border border-white/15 bg-[#141418] active:bg-orange-500/25 active:border-orange-400 text-white flex flex-col items-center justify-center gap-0.5 transition"
             aria-label="Ale a dwat"
           >
@@ -1757,11 +2048,24 @@ export default function BasketOnlineCanvas({
             type="button"
             onPointerDown={(e) => {
               e.preventDefault();
+              activeShootPointerRef.current = e.pointerId;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore browsers without pointer capture
+              }
               handleShootDown();
             }}
-            onPointerUp={handleShootUp}
-            onPointerCancel={handleShootUp}
-            onPointerLeave={handleShootUp}
+            onPointerUp={(e) => {
+              if (activeShootPointerRef.current === e.pointerId || activeShootPointerRef.current === null) {
+                activeShootPointerRef.current = null;
+                handleShootUp();
+              }
+            }}
+            onPointerCancel={() => {
+              activeShootPointerRef.current = null;
+              handleShootUp();
+            }}
             className={`touch-none select-none h-14 min-w-0 px-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition shadow-lg shadow-orange-950/50 ${
               hud.isCharging
                 ? 'bg-amber-400 text-[#0b0b0d] scale-[0.97]'
