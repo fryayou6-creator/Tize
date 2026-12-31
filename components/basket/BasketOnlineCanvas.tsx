@@ -107,18 +107,6 @@ interface PlayerInputState {
   shootActionTap: boolean;
 }
 
-interface GuestTargetState {
-  hasHost: boolean;
-  hasGuest: boolean;
-  hasBall: boolean;
-  hostX: number;
-  hostY: number;
-  guestX: number;
-  guestY: number;
-  ballX: number;
-  ballY: number;
-}
-
 interface OnlineSim {
   host: Actor;
   guest: Actor;
@@ -336,17 +324,6 @@ export default function BasketOnlineCanvas({
   const guestLastStateSeqRef = useRef(0);
   const guestHasSyncedRef = useRef(isHost);
   const guestLastPacketAtRef = useRef(0);
-  const targetStateRef = useRef<GuestTargetState>({
-    hasHost: false,
-    hasGuest: false,
-    hasBall: false,
-    hostX: 118,
-    hostY: COURT.floorY,
-    guestX: 302,
-    guestY: COURT.floorY,
-    ballX: COURT.centerX,
-    ballY: 230,
-  });
   const forceStateEmitRef = useRef<(() => void) | null>(null);
   const activeLeftPointerRef = useRef<number | null>(null);
   const activeRightPointerRef = useRef<number | null>(null);
@@ -454,9 +431,6 @@ export default function BasketOnlineCanvas({
     guestLastStateSeqRef.current = 0;
     guestHasSyncedRef.current = false;
     guestLastPacketAtRef.current = 0;
-    targetStateRef.current.hasHost = false;
-    targetStateRef.current.hasGuest = false;
-    targetStateRef.current.hasBall = false;
 
     const channel = client.channel(`basket-match-${roomId}`, {
       config: { broadcast: { self: false, ack: false } },
@@ -536,8 +510,8 @@ export default function BasketOnlineCanvas({
         const pkt = payload as BasketOnlineStatePacket;
         const now = performance.now();
         const isStaleGap =
-          guestLastPacketAtRef.current === 0 || now - guestLastPacketAtRef.current > 2500;
-        // Accept packet if seq advanced OR after >2.5s silence (handles reconnects that reset seq to 1)
+          guestLastPacketAtRef.current === 0 || now - guestLastPacketAtRef.current > 2000;
+        // Accept packet if seq advanced OR after >2s silence (handles reconnects that reset seq to 1)
         if (typeof pkt.seq === 'number' && pkt.seq > 0) {
           if (pkt.seq <= guestLastStateSeqRef.current && !isStaleGap) return;
           guestLastStateSeqRef.current = pkt.seq;
@@ -549,17 +523,9 @@ export default function BasketOnlineCanvas({
         }
         const sim = simRef.current;
 
-        const target = targetStateRef.current;
-
         if (Array.isArray(pkt.h) && pkt.h.length >= 9 && pkt.h.every((v) => typeof v === 'number' && Number.isFinite(v))) {
-          const isFirst = !target.hasHost;
-          target.hasHost = true;
-          target.hostX = pkt.h[0];
-          target.hostY = pkt.h[1];
-          if (isFirst || Math.hypot(pkt.h[0] - sim.host.x, pkt.h[1] - sim.host.y) > 95) {
-            sim.host.x = pkt.h[0];
-            sim.host.y = pkt.h[1];
-          }
+          sim.host.x = pkt.h[0];
+          sim.host.y = pkt.h[1];
           sim.host.vx = pkt.h[2];
           sim.host.facing = pkt.h[3] >= 0 ? 1 : -1;
           sim.host.grounded = pkt.h[4] === 1;
@@ -569,14 +535,8 @@ export default function BasketOnlineCanvas({
           sim.host.vy = pkt.h[8];
         }
         if (Array.isArray(pkt.g) && pkt.g.length >= 9 && pkt.g.every((v) => typeof v === 'number' && Number.isFinite(v))) {
-          const isFirst = !target.hasGuest;
-          target.hasGuest = true;
-          target.guestX = pkt.g[0];
-          target.guestY = pkt.g[1];
-          if (isFirst || Math.hypot(pkt.g[0] - sim.guest.x, pkt.g[1] - sim.guest.y) > 95) {
-            sim.guest.x = pkt.g[0];
-            sim.guest.y = pkt.g[1];
-          }
+          sim.guest.x = pkt.g[0];
+          sim.guest.y = pkt.g[1];
           sim.guest.vx = pkt.g[2];
           sim.guest.facing = pkt.g[3] >= 0 ? 1 : -1;
           sim.guest.grounded = pkt.g[4] === 1;
@@ -586,23 +546,20 @@ export default function BasketOnlineCanvas({
           sim.guest.vy = pkt.g[8];
         }
         if (Array.isArray(pkt.b) && pkt.b.length >= 7 && pkt.b.every((v) => typeof v === 'number' && Number.isFinite(v))) {
-          const isFirst = !target.hasBall;
           const owner: 'host' | 'guest' | null =
             pkt.b[5] === 1 ? 'host' : pkt.b[5] === 2 ? 'guest' : null;
-          target.hasBall = true;
-          target.ballX = pkt.b[0];
-          target.ballY = pkt.b[1];
+          sim.ball.prevY = sim.ball.y;
+          sim.ball.x = pkt.b[0];
+          sim.ball.y = pkt.b[1];
           sim.ball.vx = pkt.b[2];
           sim.ball.vy = pkt.b[3];
           sim.ball.spin = pkt.b[4];
           sim.ball.owner = owner;
           sim.ball.shotValue = pkt.b[6] === 3 ? 3 : 2;
-          if (isFirst || Math.hypot(pkt.b[0] - sim.ball.x, pkt.b[1] - sim.ball.y) > 110) {
-            sim.ball.prevY = pkt.b[1];
-            sim.ball.x = pkt.b[0];
-            sim.ball.y = pkt.b[1];
-            sim.ball.trail = [];
-          } else if (owner !== null) {
+          if (owner === null) {
+            sim.ball.trail.push({ x: sim.ball.x, y: sim.ball.y });
+            if (sim.ball.trail.length > 12) sim.ball.trail.shift();
+          } else {
             sim.ball.trail = [];
           }
         }
@@ -680,7 +637,6 @@ export default function BasketOnlineCanvas({
 
     // Retry initial sync request for Guest until first state snapshot arrives
     let syncRetryId: number | null = null;
-    let guestSync1500Id: number | null = null;
     let hostSecondEmitId: number | null = null;
     // Heartbeat held directional/shoot state on Guest so packet drops never freeze or stick inputs
     let inputHeartbeatId: number | null = null;
@@ -707,13 +663,6 @@ export default function BasketOnlineCanvas({
               payload: buffered,
             });
           }
-          if (guestSync1500Id !== null) window.clearTimeout(guestSync1500Id);
-          guestSync1500Id = window.setTimeout(() => {
-            guestSync1500Id = null;
-            if (!cancelled && !guestHasSyncedRef.current) {
-              sendSyncRequest();
-            }
-          }, 1500);
           if (syncRetryId === null) {
             syncRetryId = window.setInterval(() => {
               if (cancelled || guestHasSyncedRef.current) {
@@ -747,7 +696,6 @@ export default function BasketOnlineCanvas({
       channelSubscribedRef.current = false;
       pendingInputPacketRef.current = null;
       if (syncRetryId !== null) window.clearInterval(syncRetryId);
-      if (guestSync1500Id !== null) window.clearTimeout(guestSync1500Id);
       if (hostSecondEmitId !== null) window.clearTimeout(hostSecondEmitId);
       if (inputHeartbeatId !== null) window.clearInterval(inputHeartbeatId);
       for (const tid of endRetryTimersRef.current) {
@@ -837,9 +785,10 @@ export default function BasketOnlineCanvas({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const activeSim = simRef.current;
+    const activeRole: 'host' | 'guest' = isHost ? 'host' : 'guest';
 
     let rafId = 0;
-    let lastTs: number | null = null;
+    let lastTs = performance.now();
     let hudTimer = 0;
     let netTimer = 0;
     let cancelled = false;
@@ -1422,58 +1371,14 @@ export default function BasketOnlineCanvas({
       }
     };
 
-    const stepGuestVisuals = (dt: number) => {
+    const fadeGuestOverlaysOnly = (dt: number) => {
       const sim = simRef.current;
-      const target = targetStateRef.current;
-      if (!sim || !sim.host || !sim.guest || !sim.ball) return;
-      const safeDt = Number.isFinite(dt) ? dt : 0;
-      const alpha = Math.min(1, safeDt * 10);
-
-      // Strictly simple x/y lerp toward Host targets — zero local physics, timers, or double-updates
-      if (guestHasSyncedRef.current && !sim.ended) {
-        if (target.hasHost) {
-          if (Math.hypot(target.hostX - sim.host.x, target.hostY - sim.host.y) > 95) {
-            sim.host.x = target.hostX;
-            sim.host.y = target.hostY;
-          } else {
-            sim.host.x += (target.hostX - sim.host.x) * alpha;
-            sim.host.y += (target.hostY - sim.host.y) * alpha;
-          }
-        }
-        if (target.hasGuest) {
-          if (Math.hypot(target.guestX - sim.guest.x, target.guestY - sim.guest.y) > 95) {
-            sim.guest.x = target.guestX;
-            sim.guest.y = target.guestY;
-          } else {
-            sim.guest.x += (target.guestX - sim.guest.x) * alpha;
-            sim.guest.y += (target.guestY - sim.guest.y) * alpha;
-          }
-        }
-        if (target.hasBall) {
-          sim.ball.prevY = sim.ball.y;
-          if (Math.hypot(target.ballX - sim.ball.x, target.ballY - sim.ball.y) > 110) {
-            sim.ball.x = target.ballX;
-            sim.ball.y = target.ballY;
-            sim.ball.trail = [];
-          } else {
-            sim.ball.x += (target.ballX - sim.ball.x) * alpha;
-            sim.ball.y += (target.ballY - sim.ball.y) * alpha;
-            if (sim.ball.owner === null) {
-              sim.ball.trail.push({ x: sim.ball.x, y: sim.ball.y });
-              if (sim.ball.trail.length > 12) sim.ball.trail.shift();
-            } else {
-              sim.ball.trail = [];
-            }
-          }
-        }
-      }
-
       if (sim.flashAlpha > 0) {
-        sim.flashAlpha = Math.max(0, sim.flashAlpha - safeDt * 1.15);
+        sim.flashAlpha = Math.max(0, sim.flashAlpha - dt * 1.15);
       }
       for (let i = sim.pops.length - 1; i >= 0; i--) {
-        sim.pops[i].life -= safeDt;
-        sim.pops[i].y -= 34 * safeDt;
+        sim.pops[i].life -= dt;
+        sim.pops[i].y -= 34 * dt;
         if (sim.pops[i].life <= 0) sim.pops.splice(i, 1);
       }
     };
@@ -1601,7 +1506,7 @@ export default function BasketOnlineCanvas({
       ctx.fill();
 
       // Tag marker ("OU") above my player
-      const isMe = (myRole === 'host' && isHostActor) || (myRole === 'guest' && !isHostActor);
+      const isMe = (activeRole === 'host' && isHostActor) || (activeRole === 'guest' && !isHostActor);
       if (isMe) {
         ctx.fillStyle = '#fde047';
         ctx.strokeStyle = '#0f172a';
@@ -1642,9 +1547,9 @@ export default function BasketOnlineCanvas({
     };
 
     const drawShotChargeOverlay = (sim: OnlineSim) => {
-      const me = myRole === 'host' ? sim.host : sim.guest;
-      if (!me.charging || sim.ball.owner !== myRole) return;
-      const shootsRight = myRole === 'host';
+      const me = activeRole === 'host' ? sim.host : sim.guest;
+      if (!me.charging || sim.ball.owner !== activeRole) return;
+      const shootsRight = activeRole === 'host';
       const startX = me.x + (shootsRight ? 11 : -11);
       const startY = me.y - COURT.playerHeight + 2;
       const targetX = shootsRight ? COURT.rightRimCenterX : COURT.leftRimCenterX;
@@ -1718,9 +1623,9 @@ export default function BasketOnlineCanvas({
 
       drawBasketCourtBackdrop(ctx, {
         highlightLeftThree:
-          myRole === 'host' && sim.ball.owner === 'host' && sim.host.x <= COURT.playerThreePtMaxX,
+          activeRole === 'host' && sim.ball.owner === 'host' && sim.host.x <= COURT.playerThreePtMaxX,
         highlightRightThree:
-          myRole === 'guest' && sim.ball.owner === 'guest' && sim.guest.x >= COURT.botThreePtMinX,
+          activeRole === 'guest' && sim.ball.owner === 'guest' && sim.guest.x >= COURT.botThreePtMinX,
         showLeftThreeLine: true,
         showRightThreeLine: true,
         leftKeyTint: 'rgba(234, 88, 12, 0.34)',
@@ -1778,21 +1683,18 @@ export default function BasketOnlineCanvas({
 
     const tick = (ts: number) => {
       if (cancelled) return;
-      if (lastTs === null) {
-        lastTs = ts;
-      }
-      const dt = Math.min(0.045, Math.max(0, (ts - lastTs) / 1000));
+      const dt = Math.min(0.033, Math.max(0.001, (ts - lastTs) / 1000));
       lastTs = ts;
 
       if (isHost) {
         stepHostPhysics(dt);
         netTimer += dt;
-        if (netTimer >= 0.085) {
+        if (netTimer >= 0.075) {
           netTimer = 0;
           emitStatePacket(simRef.current);
         }
       } else {
-        stepGuestVisuals(dt);
+        fadeGuestOverlaysOnly(dt);
       }
 
       render();
@@ -1809,7 +1711,7 @@ export default function BasketOnlineCanvas({
           timeLow: s.timeLeft <= 10 || s.suddenDeath,
           suddenDeath: s.suddenDeath,
           possession: s.ball.owner ?? 'center',
-          isCharging: myRole === 'host' ? s.host.charging : s.guest.charging,
+          isCharging: activeRole === 'host' ? s.host.charging : s.guest.charging,
           syncing: !isHost && !guestHasSyncedRef.current,
         });
       }
@@ -1833,7 +1735,7 @@ export default function BasketOnlineCanvas({
       activeSim.pendingNetSfx = [];
       activeSim.flashAlpha = 0;
     };
-  }, [isActiveTab, isHost, isMatchOver, myRole]);
+  }, [isActiveTab, isHost, isMatchOver]);
 
   const setDirInput = (dir: 'left' | 'right', active: boolean) => {
     if (localInputRef.current[dir] !== active) {
