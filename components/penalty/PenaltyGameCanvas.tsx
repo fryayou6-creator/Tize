@@ -279,6 +279,7 @@ export default function PenaltyGameCanvas({
   const isSuddenDeathRef = useRef(false);
   const playerShotZoneHistoryRef = useRef<string[]>([]);
   const playerDiveHistoryRef = useRef<PenaltyCol[]>([]);
+  const playerDiveZoneHistoryRef = useRef<string[]>([]);
 
   // Animation refs (lightweight, bounded)
   const diveDeadlineRef = useRef(0);
@@ -502,7 +503,7 @@ export default function PenaltyGameCanvas({
       stepRef.current = 'animating';
       setTurnStep('animating');
 
-      const botDive = chooseBotDiveZone(difficulty, playerShotZoneHistoryRef.current);
+      const botDive = chooseBotDiveZone(difficulty, playerShotZoneHistoryRef.current, target);
       const result = resolvePlayerShot({
         difficulty,
         target,
@@ -568,12 +569,19 @@ export default function PenaltyGameCanvas({
       selectedZoneRef.current = diveZone;
       setTurnStep('animating');
       setLastZoneId(diveZone.id);
+      const botPlan = chooseBotShot(
+        difficulty,
+        playerDiveHistoryRef.current,
+        playerDiveZoneHistoryRef.current
+      );
       playerDiveHistoryRef.current.push(diveZone.col);
       if (playerDiveHistoryRef.current.length > 10) {
         playerDiveHistoryRef.current.shift();
       }
-
-      const botPlan = chooseBotShot(difficulty, playerDiveHistoryRef.current);
+      playerDiveZoneHistoryRef.current.push(diveZone.id);
+      if (playerDiveZoneHistoryRef.current.length > 10) {
+        playerDiveZoneHistoryRef.current.shift();
+      }
       const result = resolveBotShot({
         difficulty,
         target: botPlan.zone,

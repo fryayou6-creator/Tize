@@ -47,11 +47,15 @@ export interface PenaltyDifficultyConfig {
   sweetSpotCenter: number;
   sweetSpotHalfWidth: number;
   meterSpeed: number;
+  keeperBaseReadProb: number;
+  keeperMaxReadProb: number;
   keeperSaveSameColProb: number;
   keeperExactZoneSaveProb: number;
   keeperTendencyWeight: number;
   botPerfectCornerProb: number;
   botMissProb: number;
+  botExactSaveProb: number;
+  botSameColSaveProb: number;
   saveCountdownSec: number;
 }
 
@@ -61,11 +65,15 @@ export const PENALTY_DIFFICULTIES: Record<PenaltyDifficulty, PenaltyDifficultyCo
     sweetSpotCenter: 0.64,
     sweetSpotHalfWidth: 0.16,
     meterSpeed: 1.08,
-    keeperSaveSameColProb: 0.58,
-    keeperExactZoneSaveProb: 0.82,
-    keeperTendencyWeight: 0.2,
-    botPerfectCornerProb: 0.68,
-    botMissProb: 0.14,
+    keeperBaseReadProb: 0.42,
+    keeperMaxReadProb: 0.58,
+    keeperSaveSameColProb: 0.36,
+    keeperExactZoneSaveProb: 0.94,
+    keeperTendencyWeight: 0.24,
+    botPerfectCornerProb: 0.58,
+    botMissProb: 0.11,
+    botExactSaveProb: 0.92,
+    botSameColSaveProb: 0.6,
     saveCountdownSec: 2.2,
   },
   legend: {
@@ -73,11 +81,15 @@ export const PENALTY_DIFFICULTIES: Record<PenaltyDifficulty, PenaltyDifficultyCo
     sweetSpotCenter: 0.68,
     sweetSpotHalfWidth: 0.105,
     meterSpeed: 1.48,
-    keeperSaveSameColProb: 0.78,
-    keeperExactZoneSaveProb: 0.94,
-    keeperTendencyWeight: 0.58,
-    botPerfectCornerProb: 0.9,
-    botMissProb: 0.04,
+    keeperBaseReadProb: 0.62,
+    keeperMaxReadProb: 0.82,
+    keeperSaveSameColProb: 0.5,
+    keeperExactZoneSaveProb: 0.96,
+    keeperTendencyWeight: 0.62,
+    botPerfectCornerProb: 0.88,
+    botMissProb: 0.07,
+    botExactSaveProb: 0.84,
+    botSameColSaveProb: 0.42,
     saveCountdownSec: 1.55,
   },
 };
@@ -90,16 +102,75 @@ export function getZoneById(id: string): PenaltyZone {
   return PENALTY_ZONES.find((z) => z.id === id) ?? PENALTY_ZONES[3];
 }
 
+function computeShotTendencyBonus(
+  difficulty: PenaltyDifficulty,
+  playerRecentShots: string[],
+  target: PenaltyZone
+): number {
+  const recent = playerRecentShots.slice(-8);
+  if (recent.length === 0) return 0;
+
+  const isLegend = difficulty === 'legend';
+  let bonus = 0;
+
+  const lastZone = getZoneById(recent[recent.length - 1]);
+  const prevZone = recent.length >= 2 ? getZoneById(recent[recent.length - 2]) : null;
+
+  // Immediate repeat of exact zone or side/height
+  if (lastZone.id === target.id) {
+    bonus += isLegend ? 0.1 : 0.04;
+  } else if (lastZone.col === target.col) {
+    bonus += isLegend ? 0.05 : 0.02;
+  }
+
+  if (prevZone && prevZone.row === target.row && lastZone.row === target.row) {
+    bonus += isLegend ? 0.04 : 0.015;
+  }
+
+  // Frequency memory across recent shots (weighted toward most recent)
+  let exactHits = 0;
+  let colWeight = 0;
+  let rowWeight = 0;
+  let totalWeight = 0;
+
+  for (let i = 0; i < recent.length; i++) {
+    const z = getZoneById(recent[i]);
+    const w = 1 + i * 0.2;
+    totalWeight += w;
+    if (z.id === target.id) exactHits += 1;
+    if (z.col === target.col) colWeight += w;
+    if (z.row === target.row) rowWeight += w;
+  }
+
+  if (exactHits >= 2) {
+    bonus += Math.min(isLegend ? 0.1 : 0.05, (exactHits - 1) * (isLegend ? 0.045 : 0.025));
+  }
+
+  if (recent.length >= 2 && totalWeight > 0) {
+    const colShare = colWeight / totalWeight;
+    if (colShare >= 0.5) {
+      bonus += isLegend ? 0.06 + (colShare - 0.5) * 0.14 : 0.03 + (colShare - 0.5) * 0.06;
+    }
+    const rowShare = rowWeight / totalWeight;
+    if (rowShare >= 0.65) {
+      bonus += isLegend ? 0.04 : 0.015;
+    }
+  }
+
+  return bonus;
+}
+
 export function chooseBotDiveZone(
   difficulty: PenaltyDifficulty,
-  playerRecentShots: string[]
+  playerRecentShots: string[],
+  currentTarget?: PenaltyZone
 ): PenaltyZone {
   const cfg = PENALTY_DIFFICULTIES[difficulty];
+  const recent = playerRecentShots.slice(-8);
 
-  // Track column frequency for tendency reading (stronger on Legend)
-  const counts: Record<PenaltyCol, number> = { left: 1, center: 0.7, right: 1 };
+  // Track column/row frequency for realistic fallback dives when not reading exactly
+  const counts: Record<PenaltyCol, number> = { left: 1, center: 0.75, right: 1 };
   const rowCounts: Record<PenaltyRow, number> = { high: 1, low: 1 };
-  const recent = playerRecentShots.slice(-6);
   for (let i = 0; i < recent.length; i++) {
     const z = getZoneById(recent[i]);
     const recencyWeight = 1 + i * 0.22;
@@ -107,9 +178,40 @@ export function chooseBotDiveZone(
     rowCounts[z.row] += recencyWeight;
   }
 
+  if (currentTarget) {
+    const tendencyBonus = computeShotTendencyBonus(difficulty, recent, currentTarget);
+    const readProb = Math.min(
+      cfg.keeperMaxReadProb,
+      cfg.keeperBaseReadProb + tendencyBonus
+    );
+
+    if (Math.random() < readProb) {
+      return currentTarget;
+    }
+
+    // Fallback dive: pick one of the other 5 zones so overall save rate stays balanced
+    // and never drifts into unfair 100% blocking.
+    const otherZones = PENALTY_ZONES.filter((z) => z.id !== currentTarget.id);
+    if (Math.random() < cfg.keeperTendencyWeight && recent.length >= 2) {
+      const weighted = otherZones.map((z) => ({
+        zone: z,
+        weight:
+          Math.max(0.4, counts[z.col] * 0.7 + rowCounts[z.row] * 0.35),
+      }));
+      const total = weighted.reduce((acc, item) => acc + item.weight, 0);
+      let r = Math.random() * total;
+      for (const item of weighted) {
+        r -= item.weight;
+        if (r <= 0) return item.zone;
+      }
+      return weighted[0].zone;
+    }
+
+    return otherZones[Math.floor(Math.random() * otherZones.length)] ?? PENALTY_ZONES[3];
+  }
+
   let chosenCol: PenaltyCol = 'center';
   if (Math.random() < cfg.keeperTendencyWeight && recent.length >= 2) {
-    // Pick the player's most frequent corner
     const entries: Array<[PenaltyCol, number]> = [
       ['left', counts.left],
       ['center', counts.center],
@@ -138,35 +240,75 @@ export function chooseBotDiveZone(
 
 export function chooseBotShot(
   difficulty: PenaltyDifficulty,
-  playerRecentDives: PenaltyCol[]
+  playerRecentDives: PenaltyCol[],
+  playerRecentDiveZones?: string[]
 ): { zone: PenaltyZone; willMiss: boolean; willHitPost: boolean } {
   const cfg = PENALTY_DIFFICULTIES[difficulty];
   const roll = Math.random();
   const willMiss = roll < cfg.botMissProb * 0.65;
   const willHitPost = !willMiss && roll < cfg.botMissProb;
 
-  // Legend avoids the player's favorite dive side
-  const diveCounts: Record<PenaltyCol, number> = { left: 0, center: 0, right: 0 };
-  for (const col of playerRecentDives.slice(-5)) {
-    diveCounts[col] += 1;
+  const recentCols = playerRecentDives.slice(-8);
+  const recentZones = (playerRecentDiveZones ?? []).slice(-8);
+
+  const diveColWeight: Record<PenaltyCol, number> = { left: 0, center: 0, right: 0 };
+  for (let i = 0; i < recentCols.length; i++) {
+    diveColWeight[recentCols[i]] += 1 + i * 0.25;
   }
 
-  let candidates = PENALTY_ZONES;
-  if (difficulty === 'legend' && Math.random() < cfg.botPerfectCornerProb) {
-    // Favor corners least dived by player
-    const cornerCols: PenaltyCol[] = ['left', 'right'];
-    const bestCol =
-      diveCounts.left < diveCounts.right
-        ? 'left'
-        : diveCounts.right < diveCounts.left
-        ? 'right'
-        : cornerCols[Math.random() < 0.5 ? 0 : 1];
-    candidates = PENALTY_ZONES.filter((z) => z.col === bestCol);
-  } else if (Math.random() < cfg.botPerfectCornerProb) {
-    candidates = PENALTY_ZONES.filter((z) => z.col !== 'center');
+  const diveZoneWeight: Record<string, number> = {};
+  for (let i = 0; i < recentZones.length; i++) {
+    const zid = recentZones[i];
+    diveZoneWeight[zid] = (diveZoneWeight[zid] ?? 0) + 1 + i * 0.28;
   }
 
-  const zone = candidates[Math.floor(Math.random() * candidates.length)] ?? PENALTY_ZONES[0];
+  const lastDiveCol = recentCols.length > 0 ? recentCols[recentCols.length - 1] : null;
+  const lastDiveZoneId = recentZones.length > 0 ? recentZones[recentZones.length - 1] : null;
+  const centerNeglected =
+    recentCols.length >= 3 && recentCols.slice(-3).every((c) => c !== 'center');
+
+  if (Math.random() < cfg.botPerfectCornerProb) {
+    // Score every zone lower = smarter target (keeper rarely dives here)
+    const scored = PENALTY_ZONES.map((z) => {
+      const colHeat = diveColWeight[z.col];
+      const zoneHeat = diveZoneWeight[z.id] ?? 0;
+      const lastColPenalty = lastDiveCol && z.col === lastDiveCol ? (difficulty === 'legend' ? 0.9 : 0.45) : 0;
+      const lastZonePenalty = lastDiveZoneId && z.id === lastDiveZoneId ? (difficulty === 'legend' ? 1.1 : 0.5) : 0;
+      // Slightly prefer corners unless player keeps abandoning the center
+      const centerBias =
+        z.col === 'center'
+          ? centerNeglected && difficulty === 'legend'
+            ? z.row === 'high'
+              ? 0.08
+              : 0.42
+            : 0.85
+          : 0;
+      const jitter = Math.random() * (difficulty === 'legend' ? 0.42 : 0.72);
+      return {
+        zone: z,
+        score: colHeat * 0.9 + zoneHeat * 1.15 + lastColPenalty + lastZonePenalty + centerBias + jitter,
+      };
+    });
+
+    scored.sort((a, b) => a.score - b.score);
+    const poolSize = difficulty === 'legend' ? 2 : 3;
+    const picked = scored[Math.floor(Math.random() * Math.min(poolSize, scored.length))];
+    if (picked) {
+      return { zone: picked.zone, willMiss, willHitPost };
+    }
+  }
+
+  // Natural non-smart shot still avoids repeating directly into the single most-dived corner on Medium/Legend
+  const nonHotZones =
+    recentCols.length >= 2
+      ? PENALTY_ZONES.filter((z) => {
+          const maxCol = Math.max(diveColWeight.left, diveColWeight.center, diveColWeight.right);
+          return !(diveColWeight[z.col] === maxCol && maxCol > 0 && z.id === lastDiveZoneId);
+        })
+      : PENALTY_ZONES;
+
+  const fallbackPool = nonHotZones.length > 0 ? nonHotZones : PENALTY_ZONES;
+  const zone = fallbackPool[Math.floor(Math.random() * fallbackPool.length)] ?? PENALTY_ZONES[0];
   return { zone, willMiss, willHitPost };
 }
 
@@ -229,9 +371,10 @@ export function resolvePlayerShot(params: {
 
   if (sameCol) {
     let saveProb = sameRow ? cfg.keeperExactZoneSaveProb : cfg.keeperSaveSameColProb;
-    if (quality === 'weak') saveProb = Math.min(0.96, saveProb + 0.22);
+    if (quality === 'weak') saveProb = Math.min(0.96, saveProb + 0.2);
     if (quality === 'perfect' && target.col !== 'center') {
-      saveProb = Math.max(0.18, saveProb - (difficulty === 'legend' ? 0.16 : 0.26));
+      // Gentle corner edge so overall save rates stay exact: Medium ~40-45%, Legend ~60-65%
+      saveProb = Math.max(0.24, saveProb - (difficulty === 'legend' ? 0.03 : 0.04));
     }
     if (Math.random() < saveProb) {
       return { outcome: 'saved', quality, finalNormX, finalNormY };
@@ -255,6 +398,7 @@ export function resolveBotShot(params: {
   finalNormY: number;
 } {
   const { difficulty, target, playerDive, willMiss, willHitPost } = params;
+  const cfg = PENALTY_DIFFICULTIES[difficulty];
 
   if (willMiss) {
     return {
@@ -276,13 +420,7 @@ export function resolveBotShot(params: {
   const sameRow = target.row === playerDive.row;
 
   if (sameCol) {
-    const saveChance = sameRow
-      ? difficulty === 'legend'
-        ? 0.86
-        : 0.93
-      : difficulty === 'legend'
-      ? 0.48
-      : 0.65;
+    const saveChance = sameRow ? cfg.botExactSaveProb : cfg.botSameColSaveProb;
     if (Math.random() < saveChance) {
       return {
         outcome: 'saved',
