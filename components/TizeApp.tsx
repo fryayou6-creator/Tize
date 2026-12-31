@@ -30,16 +30,19 @@ import {
   loadBasketHistory,
   loadDominoHistory,
   loadHistory,
+  loadPenaltyHistory,
   loadPreferences,
   loadWalletRequests,
   saveBalance,
   saveBasketHistory,
   saveDominoHistory,
   saveHistory,
+  savePenaltyHistory,
   savePreferences,
   saveWalletRequests,
 } from '@/lib/storage';
 import { BasketMatchHistoryItem } from '@/lib/basket';
+import { PenaltyMatchHistoryItem } from '@/lib/penalty';
 import {
   DominoMatchHistoryItem,
   dominoRoomToHistoryItem,
@@ -113,6 +116,7 @@ import RulesModal from './RulesModal';
 import WalletModal from './WalletModal';
 import DominoWorkspace from './domino/DominoWorkspace';
 import BasketWorkspace from './basket/BasketWorkspace';
+import PenaltyWorkspace from './penalty/PenaltyWorkspace';
 
 type ActiveConfirm = {
   action: 'restart' | 'menu';
@@ -126,6 +130,7 @@ export default function TizeApp() {
   const [localDominoHistory, setLocalDominoHistory] = useState<DominoMatchHistoryItem[]>([]);
   const [remoteDominoHistory, setRemoteDominoHistory] = useState<DominoMatchHistoryItem[]>([]);
   const [basketHistory, setBasketHistory] = useState<BasketMatchHistoryItem[]>([]);
+  const [penaltyHistory, setPenaltyHistory] = useState<PenaltyMatchHistoryItem[]>([]);
   const [localRequests, setLocalRequests] = useState<WalletRequest[]>([]);
   const [prefs, setPrefs] = useState<AppPreferences>({
     notebookTheme: 'paper',
@@ -138,9 +143,10 @@ export default function TizeApp() {
 
   // Navigation & modals
   const [screen, setScreen] = useState<ScreenView>('menu');
-  const [activeGameTab, setActiveGameTab] = useState<'gomoku' | 'domino' | 'basket'>('gomoku');
+  const [activeGameTab, setActiveGameTab] = useState<'gomoku' | 'domino' | 'basket' | 'penalty'>('gomoku');
   const [dominoMatchOpen, setDominoMatchOpen] = useState(false);
   const [basketMatchOpen, setBasketMatchOpen] = useState(false);
+  const [penaltyMatchOpen, setPenaltyMatchOpen] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showAuth, setShowAuth] = useState(false);
@@ -370,6 +376,7 @@ export default function TizeApp() {
       setHistory(loadHistory());
       setLocalDominoHistory(loadDominoHistory());
       setBasketHistory(loadBasketHistory());
+      setPenaltyHistory(loadPenaltyHistory());
       setLocalRequests(loadWalletRequests());
       setPrefs(loadPreferences());
       setHydrated(true);
@@ -501,8 +508,20 @@ export default function TizeApp() {
     saveBasketHistory(basketHistory);
   }, [basketHistory, hydrated]);
 
+  useEffect(() => {
+    if (!hydrated) return;
+    savePenaltyHistory(penaltyHistory);
+  }, [penaltyHistory, hydrated]);
+
   const handleRecordBasketHistory = useCallback((item: BasketMatchHistoryItem) => {
     setBasketHistory((prev) => {
+      if (prev.some((x) => x.id === item.id)) return prev;
+      return [item, ...prev].slice(0, 100);
+    });
+  }, []);
+
+  const handleRecordPenaltyHistory = useCallback((item: PenaltyMatchHistoryItem) => {
+    setPenaltyHistory((prev) => {
       if (prev.some((x) => x.id === item.id)) return prev;
       return [item, ...prev].slice(0, 100);
     });
@@ -2566,11 +2585,13 @@ export default function TizeApp() {
     screen === 'menu' && activeGameTab === 'domino' && dominoMatchOpen;
   const isBasketBoardActive =
     screen === 'menu' && activeGameTab === 'basket' && basketMatchOpen;
+  const isPenaltyBoardActive =
+    screen === 'menu' && activeGameTab === 'penalty' && penaltyMatchOpen;
 
   return (
     <div
       className={`min-h-dvh flex flex-col bg-[#0b0b0d] text-white ${
-        screen === 'playing' || isDominoBoardActive || isBasketBoardActive
+        screen === 'playing' || isDominoBoardActive || isBasketBoardActive || isPenaltyBoardActive
           ? 'h-dvh overflow-hidden'
           : ''
       }`}
@@ -2609,20 +2630,20 @@ export default function TizeApp() {
 
       {screen === 'menu' ? (
         <>
-          {!dominoMatchOpen && !basketMatchOpen && (
+          {!dominoMatchOpen && !basketMatchOpen && !penaltyMatchOpen && (
             <div className="border-b border-white/[0.08] bg-[#0b0b0d]/95">
               <div className="mx-auto max-w-6xl px-4 sm:px-6 pt-3 pb-3 flex items-center justify-center sm:justify-start">
                 <div
                   role="tablist"
                   aria-label="Chwazi jwèt la"
-                  className="inline-grid grid-cols-3 gap-1 rounded-xl bg-[#141418] p-1 border border-white/[0.08] w-full max-w-[360px] sm:w-auto sm:max-w-none"
+                  className="inline-grid grid-cols-4 gap-1 rounded-xl bg-[#141418] p-1 border border-white/[0.08] w-full max-w-[440px] sm:w-auto sm:max-w-none"
                 >
                   <button
                     type="button"
                     role="tab"
                     aria-selected={activeGameTab === 'gomoku'}
                     onClick={() => setActiveGameTab('gomoku')}
-                    className={`h-10 sm:min-w-[116px] px-3 sm:px-5 rounded-lg text-sm font-bold transition whitespace-nowrap ${
+                    className={`h-10 sm:min-w-[108px] px-2 sm:px-5 rounded-lg text-xs sm:text-sm font-bold transition whitespace-nowrap ${
                       activeGameTab === 'gomoku'
                         ? 'bg-[#e50914] text-white shadow-sm'
                         : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
@@ -2635,7 +2656,7 @@ export default function TizeApp() {
                     role="tab"
                     aria-selected={activeGameTab === 'domino'}
                     onClick={() => setActiveGameTab('domino')}
-                    className={`h-10 sm:min-w-[116px] px-3 sm:px-5 rounded-lg text-sm font-bold transition whitespace-nowrap ${
+                    className={`h-10 sm:min-w-[108px] px-2 sm:px-5 rounded-lg text-xs sm:text-sm font-bold transition whitespace-nowrap ${
                       activeGameTab === 'domino'
                         ? 'bg-emerald-600 text-white shadow-sm'
                         : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
@@ -2648,7 +2669,7 @@ export default function TizeApp() {
                     role="tab"
                     aria-selected={activeGameTab === 'basket'}
                     onClick={() => setActiveGameTab('basket')}
-                    className={`h-10 sm:min-w-[116px] px-3 sm:px-5 rounded-lg text-sm font-bold transition whitespace-nowrap ${
+                    className={`h-10 sm:min-w-[108px] px-2 sm:px-5 rounded-lg text-xs sm:text-sm font-bold transition whitespace-nowrap ${
                       activeGameTab === 'basket'
                         ? 'bg-orange-500 text-[#0b0b0d] shadow-sm'
                         : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
@@ -2656,12 +2677,44 @@ export default function TizeApp() {
                   >
                     Basket
                   </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeGameTab === 'penalty'}
+                    onClick={() => setActiveGameTab('penalty')}
+                    className={`h-10 sm:min-w-[108px] px-2 sm:px-5 rounded-lg text-xs sm:text-sm font-bold transition whitespace-nowrap ${
+                      activeGameTab === 'penalty'
+                        ? 'bg-lime-500 text-[#0b0b0d] shadow-sm'
+                        : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    Pènalte
+                  </button>
                 </div>
               </div>
             </div>
           )}
 
-          {activeGameTab === 'basket' ? (
+          {activeGameTab === 'penalty' ? (
+            <PenaltyWorkspace
+              isActiveTab={activeGameTab === 'penalty'}
+              isSignedIn={Boolean(profile)}
+              balance={displayBalance}
+              penaltyHistory={penaltyHistory}
+              onRecordPenaltyHistory={handleRecordPenaltyHistory}
+              onBalanceUpdate={(nextBal) => {
+                setProfile((prev) => (prev ? { ...prev, balance: nextBal } : prev));
+              }}
+              onOpenAuth={() => setShowAuth(true)}
+              onOpenWallet={(tab) => {
+                if (!requireAuth('Konekte oswa kreye yon kont pou fè depo oswa retrè.')) return;
+                setWalletModalTab(tab);
+              }}
+              onOpenHistory={() => setShowHistory(true)}
+              onOpenRules={() => setShowRules(true)}
+              onMatchActiveChange={setPenaltyMatchOpen}
+            />
+          ) : activeGameTab === 'basket' ? (
             <BasketWorkspace
               isActiveTab={activeGameTab === 'basket'}
               isSignedIn={Boolean(profile)}
@@ -2968,11 +3021,13 @@ export default function TizeApp() {
           history={history}
           dominoHistory={dominoHistory}
           basketHistory={basketHistory}
+          penaltyHistory={penaltyHistory}
           initialTab={activeGameTab}
           onClose={() => setShowHistory(false)}
           onClearHistory={() => setHistory([])}
           onClearDominoHistory={() => setLocalDominoHistory([])}
           onClearBasketHistory={() => setBasketHistory([])}
+          onClearPenaltyHistory={() => setPenaltyHistory([])}
         />
       )}
 

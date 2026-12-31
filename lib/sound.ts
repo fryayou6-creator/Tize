@@ -304,6 +304,153 @@ export function playBasketWhistle(enabled = true) {
   }
 }
 
+export const PENALTY_SOUND_STORAGE_KEY = 'tize_penalty_sound_enabled';
+
+export function loadPenaltySoundEnabled(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(PENALTY_SOUND_STORAGE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function savePenaltySoundEnabled(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(PENALTY_SOUND_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function playPenaltyWhistle(enabled = true) {
+  playBasketWhistle(enabled);
+}
+
+export function playPenaltyKick(enabled = true) {
+  if (!enabled) return;
+  const ctx = getContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(165, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.085);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.18, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    attachNodeCleanup(osc, gain);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  } catch {
+    // ignore audio errors
+  }
+}
+
+export function playPenaltyNet(enabled = true, isOpponent = false) {
+  if (!enabled) return;
+  const ctx = getContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const noise = ctx.createBufferSource();
+    noise.buffer = getSharedNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1750, now);
+    filter.frequency.exponentialRampToValueAtTime(720, now + 0.24);
+    filter.Q.value = 1.2;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.12, now + 0.018);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    attachNodeCleanup(noise, filter, nGain);
+    noise.start(now);
+    noise.stop(now + 0.26);
+
+    const chord = isOpponent ? [330, 261.63] : [523.25, 659.25, 783.99];
+    chord.forEach((freq, i) => {
+      const t = now + i * 0.055;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = isOpponent ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(isOpponent ? 0.045 : 0.075, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      attachNodeCleanup(osc, gain);
+      osc.start(t);
+      osc.stop(t + 0.26);
+    });
+  } catch {
+    // ignore audio errors
+  }
+}
+
+export function playPenaltySave(enabled = true, isPlayerSave = true) {
+  if (!enabled) return;
+  const ctx = getContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isPlayerSave ? 320 : 210, now);
+    osc.frequency.exponentialRampToValueAtTime(isPlayerSave ? 540 : 115, now + 0.11);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    attachNodeCleanup(osc, gain);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  } catch {
+    // ignore audio errors
+  }
+}
+
+export function playPenaltyPost(enabled = true) {
+  playBasketRimClank(enabled);
+}
+
+export function playPenaltyBuzzer(enabled = true) {
+  if (!enabled) return;
+  const ctx = getContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(195, now);
+    osc.frequency.linearRampToValueAtTime(165, now + 0.34);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.06, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    attachNodeCleanup(osc, gain);
+    osc.start(now);
+    osc.stop(now + 0.38);
+  } catch {
+    // ignore audio errors
+  }
+}
+
 export function playStoneSound(player: 1 | 2, enabled: boolean) {
   if (!enabled) return;
   const ctx = getContext();

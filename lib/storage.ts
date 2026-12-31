@@ -2,6 +2,7 @@
 
 import { BasketMatchHistoryItem } from './basket';
 import { DominoMatchHistoryItem } from './domino';
+import { PenaltyMatchHistoryItem } from './penalty';
 import {
   AppPreferences,
   INITIAL_BALANCE,
@@ -14,6 +15,7 @@ const KEYS = {
   history: 'tize_match_history_v1',
   dominoHistory: 'tize_domino_history_v1',
   basketHistory: 'tize_basket_history_v1',
+  penaltyHistory: 'tize_penalty_history_v1',
   requests: 'tize_wallet_requests_v1',
   prefs: 'tize_preferences_v1',
 } as const;
@@ -101,6 +103,30 @@ export function saveBasketHistory(items: BasketMatchHistoryItem[]): void {
   try {
     window.localStorage.setItem(
       KEYS.basketHistory,
+      JSON.stringify(items.slice(0, 100))
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export function loadPenaltyHistory(): PenaltyMatchHistoryItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(KEYS.penaltyHistory);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePenaltyHistory(items: PenaltyMatchHistoryItem[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      KEYS.penaltyHistory,
       JSON.stringify(items.slice(0, 100))
     );
   } catch {

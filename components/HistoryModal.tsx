@@ -12,6 +12,10 @@ import {
   formatDominoModeLabel,
 } from '@/lib/domino';
 import {
+  PenaltyMatchHistoryItem,
+  formatPenaltyDifficulty,
+} from '@/lib/penalty';
+import {
   formatHTG,
   getModeLabel,
   getPlayerName,
@@ -22,31 +26,38 @@ interface HistoryModalProps {
   history: MatchHistoryItem[];
   dominoHistory?: DominoMatchHistoryItem[];
   basketHistory?: BasketMatchHistoryItem[];
-  initialTab?: 'gomoku' | 'domino' | 'basket';
+  penaltyHistory?: PenaltyMatchHistoryItem[];
+  initialTab?: 'gomoku' | 'domino' | 'basket' | 'penalty';
   onClose: () => void;
   onClearHistory: () => void;
   onClearDominoHistory?: () => void;
   onClearBasketHistory?: () => void;
+  onClearPenaltyHistory?: () => void;
 }
 
 export default function HistoryModal({
   history,
   dominoHistory = [],
   basketHistory = [],
+  penaltyHistory = [],
   initialTab = 'gomoku',
   onClose,
   onClearHistory,
   onClearDominoHistory,
   onClearBasketHistory,
+  onClearPenaltyHistory,
 }: HistoryModalProps) {
-  const [activeTab, setActiveTab] = useState<'gomoku' | 'domino' | 'basket'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'gomoku' | 'domino' | 'basket' | 'penalty'>(initialTab);
   const isDomino = activeTab === 'domino';
   const isBasket = activeTab === 'basket';
+  const isPenalty = activeTab === 'penalty';
 
   const gomokuNetTotal = history.reduce((sum, item) => sum + item.netChange, 0);
   const dominoNetTotal = dominoHistory.reduce((sum, item) => sum + item.netChange, 0);
   const currentNetTotal = isDomino ? dominoNetTotal : gomokuNetTotal;
-  const currentCount = isBasket
+  const currentCount = isPenalty
+    ? penaltyHistory.length
+    : isBasket
     ? basketHistory.length
     : isDomino
     ? dominoHistory.length
@@ -58,7 +69,12 @@ export default function HistoryModal({
     0
   );
 
-  const canClear = isBasket
+  const penaltyWins = penaltyHistory.filter((item) => item.result === 'win').length;
+  const penaltyGoals = penaltyHistory.reduce((sum, item) => sum + item.myScore, 0);
+
+  const canClear = isPenalty
+    ? Boolean(onClearPenaltyHistory) && penaltyHistory.length > 0
+    : isBasket
     ? Boolean(onClearBasketHistory) && basketHistory.length > 0
     : isDomino
     ? Boolean(onClearDominoHistory) && dominoHistory.some((item) => item.source === 'bot')
@@ -78,7 +94,9 @@ export default function HistoryModal({
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
         onClick={(e) => e.stopPropagation()}
         className={`w-full sm:max-w-xl max-h-[88vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-[#141418] border ${
-          isBasket
+          isPenalty
+            ? 'border-lime-500/30'
+            : isBasket
             ? 'border-orange-500/30'
             : isDomino
             ? 'border-emerald-500/30'
@@ -90,14 +108,18 @@ export default function HistoryModal({
             <div>
               <p
                 className={`text-xs font-medium ${
-                  isBasket
+                  isPenalty
+                    ? 'text-lime-400'
+                    : isBasket
                     ? 'text-orange-400'
                     : isDomino
                     ? 'text-emerald-400'
                     : 'text-[#a1a1aa]'
                 }`}
               >
-                {isBasket
+                {isPenalty
+                  ? `${currentCount} pati Pènalte anrejistre`
+                  : isBasket
                   ? `${currentCount} pati Basket anrejistre`
                   : isDomino
                   ? `${currentCount} pati Domino anrejistre`
@@ -120,14 +142,14 @@ export default function HistoryModal({
           <div
             role="tablist"
             aria-label="Chwazi istorik jwèt la"
-            className="grid grid-cols-3 gap-1.5 rounded-xl bg-[#0b0b0d] p-1 border border-white/[0.08]"
+            className="grid grid-cols-4 gap-1 rounded-xl bg-[#0b0b0d] p-1 border border-white/[0.08]"
           >
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === 'gomoku'}
               onClick={() => setActiveTab('gomoku')}
-              className={`h-10 rounded-lg text-xs sm:text-sm font-bold transition whitespace-nowrap ${
+              className={`h-10 rounded-lg text-[11px] sm:text-xs font-bold transition whitespace-nowrap px-1 ${
                 activeTab === 'gomoku'
                   ? 'bg-[#e50914] text-white shadow-sm'
                   : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
@@ -140,7 +162,7 @@ export default function HistoryModal({
               role="tab"
               aria-selected={activeTab === 'domino'}
               onClick={() => setActiveTab('domino')}
-              className={`h-10 rounded-lg text-xs sm:text-sm font-bold transition whitespace-nowrap ${
+              className={`h-10 rounded-lg text-[11px] sm:text-xs font-bold transition whitespace-nowrap px-1 ${
                 activeTab === 'domino'
                   ? 'bg-emerald-600 text-white shadow-sm'
                   : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
@@ -153,7 +175,7 @@ export default function HistoryModal({
               role="tab"
               aria-selected={activeTab === 'basket'}
               onClick={() => setActiveTab('basket')}
-              className={`h-10 rounded-lg text-xs sm:text-sm font-bold transition whitespace-nowrap ${
+              className={`h-10 rounded-lg text-[11px] sm:text-xs font-bold transition whitespace-nowrap px-1 ${
                 activeTab === 'basket'
                   ? 'bg-orange-500 text-[#0b0b0d] shadow-sm'
                   : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
@@ -161,12 +183,37 @@ export default function HistoryModal({
             >
               Basket ({basketHistory.length})
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'penalty'}
+              onClick={() => setActiveTab('penalty')}
+              className={`h-10 rounded-lg text-[11px] sm:text-xs font-bold transition whitespace-nowrap px-1 ${
+                activeTab === 'penalty'
+                  ? 'bg-lime-500 text-[#0b0b0d] shadow-sm'
+                  : 'text-[#a1a1aa] hover:text-white hover:bg-white/[0.05]'
+              }`}
+            >
+              Pènalte ({penaltyHistory.length})
+            </button>
           </div>
         </div>
 
         {currentCount > 0 && (
           <div className="px-5 sm:px-6 py-3 bg-[#0b0b0d] border-b border-white/[0.08] flex items-center justify-between text-sm">
-            {isBasket ? (
+            {isPenalty ? (
+              <>
+                <span className="text-[#a1a1aa]">
+                  Viktwa: <strong className="text-lime-400 font-mono">{penaltyWins}</strong>
+                </span>
+                <span className="text-[#a1a1aa]">
+                  Total gòl:{' '}
+                  <strong className="font-mono tabular-nums text-amber-400">
+                    {penaltyGoals}
+                  </strong>
+                </span>
+              </>
+            ) : isBasket ? (
               <>
                 <span className="text-[#a1a1aa]">
                   Viktwa: <strong className="text-orange-400 font-mono">{basketWins}</strong>
@@ -199,7 +246,93 @@ export default function HistoryModal({
         )}
 
         <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-2">
-          {isBasket ? (
+          {isPenalty ? (
+            penaltyHistory.length === 0 ? (
+              <div className="py-12 text-center">
+                <p className="text-sm font-medium text-white">
+                  Poko gen pati Pènalte nan istorik ou
+                </p>
+                <p className="mt-1 text-xs text-[#a1a1aa]">
+                  Chak match Pènalte 1v1 ou jwe kont Bot ap parèt isit la.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-white/[0.08]">
+                {penaltyHistory.map((item) => {
+                  const resultLabel =
+                    item.result === 'win'
+                      ? 'Genyen'
+                      : item.result === 'loss'
+                      ? 'Pèdi'
+                      : 'Egalite';
+                  const resultClass =
+                    item.result === 'win'
+                      ? 'text-lime-400'
+                      : item.result === 'loss'
+                      ? 'text-[#e50914]'
+                      : 'text-amber-400';
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="py-3.5 flex items-start justify-between gap-4"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-white">
+                          {item.mode === 'bet_bot'
+                            ? 'Pari Pènalte · Lejand'
+                            : `Pènalte 1v1 · ${formatPenaltyDifficulty(item.difficulty)}`}
+                          {item.wentToSuddenDeath ? ' · Sudden Death' : ''}
+                          {item.forfeited ? ' · Abandòn' : ''}
+                        </p>
+                        <p className="mt-0.5 text-xs text-[#a1a1aa]">
+                          <span className={`font-semibold ${resultClass}`}>
+                            {resultLabel}
+                          </span>{' '}
+                          · Skò <span className="font-mono text-white">{item.myScore}−{item.botScore}</span> ·{' '}
+                          {new Date(item.date).toLocaleDateString('fr-HT', {
+                            day: '2-digit',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </p>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        {item.mode === 'bet_bot' && item.betAmount > 0 ? (
+                          <>
+                            <p
+                              className={`font-mono tabular-nums text-sm font-bold ${
+                                item.netChange > 0
+                                  ? 'text-emerald-400'
+                                  : item.netChange < 0
+                                  ? 'text-[#e50914]'
+                                  : 'text-amber-400'
+                              }`}
+                            >
+                              {item.netChange > 0 ? '+' : ''}
+                              {formatHTG(item.netChange)}
+                            </p>
+                            <p className="text-xs text-[#a1a1aa] font-mono tabular-nums">
+                              Miz {formatHTG(item.betAmount)}
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <p className="font-mono tabular-nums text-sm font-bold text-white">
+                              {item.myScore} − {item.botScore}
+                            </p>
+                            <p className="text-xs text-lime-400/90">Gratis</p>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          ) : isBasket ? (
             basketHistory.length === 0 ? (
               <div className="py-12 text-center">
                 <p className="text-sm font-medium text-white">
@@ -458,7 +591,9 @@ export default function HistoryModal({
             <button
               type="button"
               onClick={() => {
-                if (isBasket) {
+                if (isPenalty) {
+                  onClearPenaltyHistory?.();
+                } else if (isBasket) {
                   onClearBasketHistory?.();
                 } else if (isDomino) {
                   onClearDominoHistory?.();
@@ -470,7 +605,9 @@ export default function HistoryModal({
             >
               <Trash2 className="h-4 w-4" />
               <span>
-                {isBasket
+                {isPenalty
+                  ? 'Efase istwa Pènalte'
+                  : isBasket
                   ? 'Efase istwa Basket'
                   : isDomino
                   ? 'Efase pati lokal yo'

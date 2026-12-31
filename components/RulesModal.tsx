@@ -5,7 +5,7 @@ import { motion } from 'motion/react';
 import { X } from 'lucide-react';
 
 interface RulesModalProps {
-  activeGameTab?: 'gomoku' | 'domino' | 'basket';
+  activeGameTab?: 'gomoku' | 'domino' | 'basket' | 'penalty';
   onClose: () => void;
 }
 
@@ -15,6 +15,7 @@ export default function RulesModal({
 }: RulesModalProps) {
   const isDomino = activeGameTab === 'domino';
   const isBasket = activeGameTab === 'basket';
+  const isPenalty = activeGameTab === 'penalty';
 
   return (
     <div
@@ -35,10 +36,18 @@ export default function RulesModal({
           <div>
             <p
               className={`text-xs font-medium mb-1 ${
-                isBasket ? 'text-orange-400' : isDomino ? 'text-emerald-400' : 'text-[#e50914]'
+                isPenalty
+                  ? 'text-lime-400'
+                  : isBasket
+                  ? 'text-orange-400'
+                  : isDomino
+                  ? 'text-emerald-400'
+                  : 'text-[#e50914]'
               }`}
             >
-              {isBasket
+              {isPenalty
+                ? 'Pènalte 1v1 · 5 tir chak'
+                : isBasket
                 ? 'Basket 1v1 · 90 segonn'
                 : isDomino
                 ? 'Domino 1v1 · Best of 3'
@@ -59,7 +68,65 @@ export default function RulesModal({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5 text-sm text-[#d4d4d8] leading-relaxed">
-          {isBasket ? (
+          {isPenalty ? (
+            <>
+              <div className="space-y-2">
+                <h3 className="text-base font-bold text-white">1. Fòma match la</h3>
+                <p>
+                  Chak jwè tire <strong className="text-white">5 pènalte</strong>. Ou kòmanse
+                  kòm <strong className="text-lime-400">tirè</strong> pou 5 premye tir yo, apre sa
+                  wòl yo ranvèse: ou vin <strong className="text-sky-400">gadyen</strong> pou blòke
+                  5 tir Bot la.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="text-base font-bold text-white">2. Sudden Death</h3>
+                <p>
+                  Si skò a rete egal apre 5–5 (oswa egalite apre chak tou siplemantè), match la
+                  pase nan <strong className="text-rose-400">Sudden Death</strong>: 1 tir chak pa
+                  tou jiskaske gen yon gayan.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="text-base font-bold text-white">3. Kòman pou tire &amp; blòke</h3>
+                <ul className="list-disc pl-5 space-y-1.5">
+                  <li>
+                    <strong className="text-white">Tirè:</strong> Chwazi youn nan 6 zòn yo sou gòl
+                    la, epi peze <strong className="text-lime-400">TIRE!</strong> lè mèt la nan zòn
+                    vèt la pou yon tir <strong className="text-emerald-400">pèfè</strong>. Si ou
+                    depase zòn vèt la, boul la ka frape pote a oswa ale deyò.
+                  </li>
+                  <li>
+                    <strong className="text-white">Gadyen:</strong> Chwazi ki kote ou vle plonje
+                    anvan revèy la fini pou blòke tir Bot la.
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-2 pt-3 border-t border-white/[0.08]">
+                <h3 className="text-base font-bold text-white">4. Mòd Gratis &amp; Mòd Pari «Lejand»</h3>
+                <ul className="list-disc pl-5 space-y-1.5">
+                  <li>
+                    <strong className="text-white">Mòd Gratis kont Bot:</strong> Lanse dirèkteman sou
+                    nivo <strong className="text-white">Mwayen</strong> san okenn miz HTG.
+                  </li>
+                  <li>
+                    <strong className="text-amber-400">Mòd Pari kont Bot Lejand:</strong> Miz minimòm
+                    se <strong className="text-white">250 HTG</strong>. Bot Lejand la li abitid tir ou
+                    epi li pi rapid. Si ou genyen, ou touche{' '}
+                    <strong className="text-emerald-400">2× miz ou</strong> (0% frè).
+                  </li>
+                  <li>
+                    <strong className="text-white">Abandòn otomatik:</strong> Si ou kite paj la,
+                    chanje onglet, oswa klike Kite pandan yon match Pari, li pèdi otomatikman san
+                    ranbousman.
+                  </li>
+                </ul>
+              </div>
+            </>
+          ) : isBasket ? (
             <>
               <div className="space-y-2">
                 <h3 className="text-base font-bold text-white">1. Objektif jwèt la</h3>
