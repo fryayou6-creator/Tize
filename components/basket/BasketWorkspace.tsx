@@ -10,6 +10,7 @@ import {
   createBasketHistoryId,
 } from '@/lib/basket';
 import {
+  BasketConfirmChannelHandle,
   BasketPlayerProfile,
   BasketPublicRoomEvent,
   cancelBasketRoom,
@@ -24,6 +25,7 @@ import {
   forfeitBasketRoom,
   forfeitBasketRoomKeepalive,
   joinBasketRoom,
+  openBasketConfirmChannel,
   settleBasketBotBet,
   startBasketBotBet,
   startBasketRoom,
@@ -45,6 +47,17 @@ import {
   BasketPublicChallengeModal,
   BasketPublicChallengePopup,
 } from './BasketOnlineModals';
+
+interface PendingBasketConfirm {
+  role: 'host' | 'guest';
+  room: BasketRoom;
+  opponentId: string;
+  opponentName: string;
+  opponentAvatarUrl: string | null;
+  hostConfirmed: boolean;
+  lastPingAt: number;
+  confirmedAt?: number;
+}
 
 interface BasketWorkspaceProps {
   isActiveTab: boolean;
@@ -97,8 +110,11 @@ export default function BasketWorkspace({
   const [privateModalMode, setPrivateModalMode] = useState<'free' | 'bet' | null>(null);
   const [publicModalOpen, setPublicModalOpen] = useState(false);
   const [popupChallenge, setPopupChallenge] = useState<BasketRoom | null>(null);
-  const [popupAccepting, setPopupAccepting] = useState(false);
   const [popupError, setPopupError] = useState('');
+  // 2-step public challenge confirmation state (exact Gomoku/Domino pattern)
+  const [pendingConfirm, setPendingConfirm] = useState<PendingBasketConfirm | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState('');
   const [readyActionBusy, setReadyActionBusy] = useState(false);
   const [readyActionError, setReadyActionError] = useState('');
   const [onlineSettling, setOnlineSettling] = useState(false);
@@ -109,10 +125,14 @@ export default function BasketWorkspace({
   const startingBetRef = useRef(false);
   const betSettledRef = useRef(false);
   const onlineSettledRef = useRef(false);
-  const popupAcceptingRef = useRef(false);
   const readyBusyRef = useRef(false);
+  const pendingConfirmRef = useRef<PendingBasketConfirm | null>(pendingConfirm);
+  const confirmChannelRef = useRef<BasketConfirmChannelHandle | null>(null);
+  const guestJoinStartedRef = useRef<string | null>(null);
+  const hostConfirmedRoomIdRef = useRef<string | null>(null);
   const dismissedPopupIdsRef = useRef<Set<string>>(new Set());
   const accessTokenRef = useRef<string | null>(null);
+  const myProfileRef = useRef<BasketPlayerProfile | null>(null);
   const activeBetMatchIdRef = useRef<string | null>(activeBetMatchId);
   const activeBetAmountRef = useRef<number>(activeBetAmount);
   const activeOnlineRoomRef = useRef<BasketRoom | null>(activeOnlineRoom);
@@ -132,6 +152,7 @@ export default function BasketWorkspace({
     myUserIdRef.current = myUserId;
     viewRef.current = view;
     balanceRef.current = balance;
+    pendingConfirmRef.current = pendingConfirm;
     onBalanceUpdateRef.current = onBalanceUpdate;
     onRecordBasketHistoryRef.current = onRecordBasketHistory;
   }, [
@@ -141,6 +162,7 @@ export default function BasketWorkspace({
     myUserId,
     view,
     balance,
+    pendingConfirm,
     onBalanceUpdate,
     onRecordBasketHistory,
   ]);
@@ -166,6 +188,26 @@ export default function BasketWorkspace({
       sub.subscription.unsubscribe();
     };
   }, [isSignedIn]);
+
+  // Load own profile (username + avatar_url) so 2-step confirmation broadcasts real photo & name
+  useEffect(() => {
+    if (!myUserId || !isSignedIn) {
+      myProfileRef.current = null;
+      return;
+    }
+    let active = true;
+    void fetchBasketProfilesByIds([myUserId]).then((map) => {
+      if (!active) return;
+      const mine = map[myUserId];
+      if (mine) {
+        myProfileRef.current = mine;
+        setProfilesById((prev) => ({ ...prev, [myUserId]: mine }));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [myUserId, isSignedIn]);
 
   // Notify parent when any match (local Bot, Bet Lejand, or Online PvP) is active
   useEffect(() => {
@@ -216,9 +258,16 @@ export default function BasketWorkspace({
   const [prevIsActiveTabState, setPrevIsActiveTabState] = useState(isActiveTab);
   if (prevIsActiveTabState !== isActiveTab) {
     setPrevIsActiveTabState(isActiveTab);
-    if (!isActiveTab && (popupChallenge !== null || popupError !== '')) {
-      setPopupChallenge(null);
-      setPopupError('');
+    if (!isActiveTab) {
+      if (popupChallenge !== null || popupError !== '') {
+        setPopupChallenge(null);
+        setPopupError('');
+      }
+      if (pendingConfirm !== null) {
+        setPendingConfirm(null);
+        setConfirmBusy(false);
+        setConfirmError('');
+      }
     }
   }
 
@@ -306,7 +355,7 @@ export default function BasketWorkspace({
 
       if (uid) {
         void fetchMyBasketMatchHistory(uid).then((items) => {
-          if (active) setRemoteHistory(items);
+          if (active) setRemoteHistory(items.slice(0, 100));
         });
       }
     };
@@ -465,7 +514,7 @@ export default function BasketWorkspace({
     };
 
     const unsub = subscribeToBasketRoom(activeOnlineRoomId, applyUpdate);
-    const pollMs = activeOnlineRoomStatus === 'playing' ? 3000 : 1600;
+    const pollMs = activeOnlineRoomStatus === 'playing' ? 3000 : 2000;
     const poll = window.setInterval(() => {
       void fetchBasketRoomById(activeOnlineRoomId).then((room) => {
         if (room) applyUpdate(room);
@@ -484,6 +533,331 @@ export default function BasketWorkspace({
     hydrateProfiles,
     recordOnlineRoomResult,
   ]);
+
+  // Dedicated 2-step confirmation Realtime channel (`basket-confirm-${roomId}`) + 2s fallback polling
+  // Active ONLY while Basket tab is open and waiting/confirming; cleaned up immediately on match start or close.
+  const hostWaitingPublicRoomId =
+    isActiveTab &&
+    view === 'lobby' &&
+    activeOnlineRoom &&
+    activeOnlineRoom.status === 'waiting' &&
+    activeOnlineRoom.is_public &&
+    myUserId &&
+    activeOnlineRoom.host_id === myUserId
+      ? activeOnlineRoom.id
+      : null;
+  const confirmRoomId =
+    isActiveTab && view === 'lobby'
+      ? pendingConfirm?.room.id ?? hostWaitingPublicRoomId
+      : null;
+
+  useEffect(() => {
+    if (!isActiveTab || !confirmRoomId || !myUserId) return;
+
+    let cancelled = false;
+
+    const clearPending = () => {
+      pendingConfirmRef.current = null;
+      setPendingConfirm(null);
+      setConfirmBusy(false);
+      setConfirmError('');
+      guestJoinStartedRef.current = null;
+    };
+
+    const sendGuestPing = () => {
+      const uid = myUserIdRef.current;
+      const pend = pendingConfirmRef.current;
+      if (!uid || !pend || pend.role !== 'guest' || pend.room.id !== confirmRoomId) return;
+      const me = myProfileRef.current;
+      void confirmChannelRef.current?.send({
+        type: 'guest_pending',
+        roomId: confirmRoomId,
+        guestId: uid,
+        guestUsername: me?.username || 'Jwè Tizè',
+        guestAvatarUrl: me?.avatar_url ?? null,
+        sentAt: Date.now(),
+      });
+    };
+
+    const autoStartIfHostConfirmed = (room: BasketRoom) => {
+      const uid = myUserIdRef.current;
+      if (
+        !uid ||
+        room.host_id !== uid ||
+        room.status !== 'ready' ||
+        hostConfirmedRoomIdRef.current !== room.id ||
+        readyBusyRef.current
+      ) {
+        return;
+      }
+      readyBusyRef.current = true;
+      setConfirmBusy(true);
+      void startBasketRoom(room.id)
+        .then((startRes) => {
+          if (cancelled) return;
+          if (!startRes.ok || !startRes.room) {
+            setReadyActionError(startRes.error || 'Pa kapab demare match la.');
+            return;
+          }
+          hostConfirmedRoomIdRef.current = null;
+          clearPending();
+          onlineSettledRef.current = false;
+          setOnlineForfeitReason(null);
+          setOnlineSettleError('');
+          setActiveOnlineRoom(startRes.room);
+          setView('online_playing');
+        })
+        .finally(() => {
+          readyBusyRef.current = false;
+          if (!cancelled) setConfirmBusy(false);
+        });
+    };
+
+    const handleConfirmEvent = (evt: Parameters<Parameters<typeof openBasketConfirmChannel>[1]>[0]) => {
+      if (cancelled) return;
+      const uid = myUserIdRef.current;
+      if (!uid) return;
+      const currPend = pendingConfirmRef.current;
+      const currRoom = activeOnlineRoomRef.current;
+
+      if (evt.type === 'guest_pending') {
+        if (!currRoom || currRoom.id !== evt.roomId || currRoom.host_id !== uid) return;
+        if (currRoom.status !== 'waiting' || !currRoom.is_public) return;
+        if (currPend?.role === 'host' && currPend.room.id === evt.roomId) {
+          if (currPend.opponentId !== evt.guestId) return;
+          const refreshed: PendingBasketConfirm = {
+            ...currPend,
+            opponentName: evt.guestUsername || currPend.opponentName,
+            opponentAvatarUrl: evt.guestAvatarUrl ?? currPend.opponentAvatarUrl,
+            lastPingAt: Date.now(),
+          };
+          pendingConfirmRef.current = refreshed;
+          setPendingConfirm(refreshed);
+          return;
+        }
+        const nextHostConfirm: PendingBasketConfirm = {
+          role: 'host',
+          room: currRoom,
+          opponentId: evt.guestId,
+          opponentName: evt.guestUsername || 'Advèsè',
+          opponentAvatarUrl: evt.guestAvatarUrl ?? null,
+          hostConfirmed: false,
+          lastPingAt: Date.now(),
+        };
+        pendingConfirmRef.current = nextHostConfirm;
+        setPendingConfirm(nextHostConfirm);
+        setPublicModalOpen(false);
+        setPrivateModalMode(null);
+        setPopupChallenge(null);
+        setConfirmBusy(false);
+        setConfirmError('');
+        void fetchBasketProfilesByIds([evt.guestId]).then((map) => {
+          if (cancelled || !map[evt.guestId]) return;
+          setProfilesById((prev) => ({ ...prev, ...map }));
+        });
+        return;
+      }
+
+      if (evt.type === 'guest_cancelled') {
+        if (
+          currPend?.role === 'host' &&
+          currPend.room.id === evt.roomId &&
+          currPend.opponentId === evt.guestId &&
+          !currPend.hostConfirmed
+        ) {
+          clearPending();
+        }
+        return;
+      }
+
+      if (evt.type === 'host_confirmed') {
+        if (
+          currPend?.role !== 'guest' ||
+          currPend.room.id !== evt.roomId ||
+          evt.guestId !== uid
+        ) {
+          return;
+        }
+        if (guestJoinStartedRef.current === evt.roomId) return;
+        guestJoinStartedRef.current = evt.roomId;
+        setConfirmBusy(true);
+        setConfirmError('');
+
+        void joinBasketRoom({ roomId: evt.roomId }).then((res) => {
+          if (cancelled) return;
+          if (!res.ok || !res.room) {
+            const msg = res.error || 'Defi Basket sa a pa disponib ankò.';
+            void confirmChannelRef.current?.send({
+              type: 'guest_join_failed',
+              roomId: evt.roomId,
+              guestId: uid,
+              error: msg,
+            });
+            clearPending();
+            setPopupError(msg);
+            return;
+          }
+
+          if (typeof res.newBalance === 'number') {
+            onBalanceUpdateRef.current(res.newBalance);
+          }
+
+          void confirmChannelRef.current?.send({
+            type: 'guest_joined',
+            roomId: evt.roomId,
+            guestId: uid,
+          });
+
+          setPublicChallenges((prev) => prev.filter((r) => r.id !== evt.roomId));
+          setPopupChallenge(null);
+          setPublicModalOpen(false);
+          setPrivateModalMode(null);
+          hydrateProfiles([res.room]);
+          onlineSettledRef.current = false;
+          setOnlineForfeitReason(null);
+          setOnlineSettleError('');
+          setReadyActionError('');
+          clearPending();
+          setActiveOnlineRoom(res.room);
+
+          if (res.room.status === 'playing') {
+            setView('online_playing');
+          }
+        });
+        return;
+      }
+
+      if (evt.type === 'host_cancelled') {
+        if (currPend?.role === 'guest' && currPend.room.id === evt.roomId) {
+          dismissedPopupIdsRef.current.add(evt.roomId);
+          clearPending();
+          setPopupError(`${currPend.opponentName || 'Kreyatè a'} pa t aksepte defi a.`);
+        }
+        return;
+      }
+
+      if (evt.type === 'guest_joined') {
+        if (currRoom?.id === evt.roomId && currRoom.host_id === uid) {
+          void fetchBasketRoomById(evt.roomId).then((fresh) => {
+            if (cancelled || !fresh) return;
+            hydrateProfiles([fresh]);
+            setActiveOnlineRoom(fresh);
+            if (fresh.status === 'ready') {
+              autoStartIfHostConfirmed(fresh);
+            } else if (fresh.status === 'playing') {
+              hostConfirmedRoomIdRef.current = null;
+              clearPending();
+              onlineSettledRef.current = false;
+              setOnlineForfeitReason(null);
+              setOnlineSettleError('');
+              setView('online_playing');
+            }
+          });
+        }
+        return;
+      }
+
+      if (evt.type === 'guest_join_failed') {
+        if (currPend?.role === 'host' && currPend.room.id === evt.roomId) {
+          hostConfirmedRoomIdRef.current = null;
+          clearPending();
+          setReadyActionError(evt.error || 'Advèsè a pa rive antre nan defi a.');
+        }
+      }
+    };
+
+    const handle = openBasketConfirmChannel(confirmRoomId, handleConfirmEvent, () => {
+      if (cancelled) return;
+      sendGuestPing();
+    });
+    confirmChannelRef.current = handle;
+
+    // 2s fallback polling + heartbeat while waiting/confirmation modal is open
+    const pollId = window.setInterval(() => {
+      if (cancelled) return;
+      const uid = myUserIdRef.current;
+      const currPend = pendingConfirmRef.current;
+      if (!uid) return;
+
+      if (currPend?.role === 'guest' && currPend.room.id === confirmRoomId) {
+        if (guestJoinStartedRef.current !== confirmRoomId) {
+          sendGuestPing();
+        }
+        void fetchBasketRoomById(confirmRoomId).then((latest) => {
+          if (cancelled || !pendingConfirmRef.current) return;
+          if (!latest || latest.status === 'cancelled') {
+            clearPending();
+            return;
+          }
+          if (latest.status === 'playing' && latest.guest_id === uid) {
+            clearPending();
+            hydrateProfiles([latest]);
+            setActiveOnlineRoom(latest);
+            setView('online_playing');
+            return;
+          }
+          if (latest.status === 'ready' && latest.guest_id === uid) {
+            clearPending();
+            hydrateProfiles([latest]);
+            setActiveOnlineRoom(latest);
+            return;
+          }
+          if (latest.guest_id && latest.guest_id !== uid) {
+            clearPending();
+          }
+        });
+        return;
+      }
+
+      if (currPend?.role === 'host' && currPend.room.id === confirmRoomId) {
+        if (currPend.hostConfirmed) {
+          void confirmChannelRef.current?.send({
+            type: 'host_confirmed',
+            roomId: confirmRoomId,
+            hostId: uid,
+            guestId: currPend.opponentId,
+          });
+          if (Date.now() - (currPend.confirmedAt ?? Date.now()) > 15000) {
+            hostConfirmedRoomIdRef.current = null;
+            clearPending();
+            return;
+          }
+        } else if (Date.now() - currPend.lastPingAt > 9000) {
+          // Guest disconnected silently without pressing Anile
+          clearPending();
+          return;
+        }
+
+        void fetchBasketRoomById(confirmRoomId).then((latest) => {
+          if (cancelled || !latest) return;
+          if (latest.status === 'ready') {
+            hydrateProfiles([latest]);
+            setActiveOnlineRoom(latest);
+            autoStartIfHostConfirmed(latest);
+          } else if (latest.status === 'playing') {
+            hostConfirmedRoomIdRef.current = null;
+            clearPending();
+            hydrateProfiles([latest]);
+            setActiveOnlineRoom(latest);
+            setView('online_playing');
+          } else if (latest.status === 'cancelled') {
+            hostConfirmedRoomIdRef.current = null;
+            clearPending();
+            setActiveOnlineRoom(null);
+          }
+        });
+      }
+    }, 2000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(pollId);
+      handle.close();
+      if (confirmChannelRef.current === handle) {
+        confirmChannelRef.current = null;
+      }
+    };
+  }, [isActiveTab, confirmRoomId, myUserId, hydrateProfiles]);
 
   // Execute instant forfeit ONLY for active Bot Lejand Bet matches
   const triggerImmediateForfeit = useCallback((reason: string, useKeepalive = false) => {
@@ -925,12 +1299,13 @@ export default function BasketWorkspace({
     [onBalanceUpdate]
   );
 
-  // Popup Accept handler (with balance & double-click guard)
-  const handleAcceptPopup = useCallback(
-    async (room: BasketRoom) => {
-      if (popupAcceptingRef.current) return;
+  // Step 1 of 2-step Basket confirmation (matching Gomoku/Domino):
+  // Clicking "Antre" (from popup OR "Defi Disponib" list) opens DEFI PIBLIK · AN ATANT
+  // WITHOUT calling joinBasketRoom or deducting HTG until Host explicitly clicks "Jwe".
+  const handleRequestPublicChallenge = useCallback(
+    (room: BasketRoom) => {
       setPopupError('');
-      if (!isSignedIn) {
+      if (!isSignedIn || !myUserIdRef.current) {
         onOpenAuth();
         return;
       }
@@ -938,22 +1313,27 @@ export default function BasketWorkspace({
         setPopupError(`Balans ou ensifizan (${balanceRef.current} HTG).`);
         return;
       }
+      if (pendingConfirmRef.current || activeOnlineRoomRef.current) return;
 
-      popupAcceptingRef.current = true;
-      setPopupAccepting(true);
-      try {
-        const res = await joinBasketRoom({ roomId: room.id });
-        if (!res.ok || !res.room) {
-          setPopupError(res.error || 'Pa kapab antre nan defi sa a.');
-          return;
-        }
-        handleRoomJoined(res.room, res.newBalance);
-      } finally {
-        popupAcceptingRef.current = false;
-        setPopupAccepting(false);
-      }
+      const hostBadge = profilesById[room.host_id];
+      const nextPending: PendingBasketConfirm = {
+        role: 'guest',
+        room,
+        opponentId: room.host_id,
+        opponentName: hostBadge?.username || room.host_username || 'Kreyatè a',
+        opponentAvatarUrl: hostBadge?.avatar_url ?? room.host_avatar_url ?? null,
+        hostConfirmed: false,
+        lastPingAt: Date.now(),
+      };
+      guestJoinStartedRef.current = null;
+      pendingConfirmRef.current = nextPending;
+      setPendingConfirm(nextPending);
+      setConfirmBusy(false);
+      setConfirmError('');
+      setPublicModalOpen(false);
+      setPopupChallenge(null);
     },
-    [handleRoomJoined, isSignedIn, onOpenAuth]
+    [isSignedIn, onOpenAuth, profilesById]
   );
 
   const handleDismissPopup = useCallback((roomId: string) => {
@@ -962,7 +1342,70 @@ export default function BasketWorkspace({
     setPopupError('');
   }, []);
 
-  // Host clicks "Lanse" in BasketHostConfirmModal ('ready' -> 'playing')
+  // Broadcast-phase Cancel (Guest clicks Anile before Host clicks Jwe -> 0 HTG touched)
+  const handleGuestCancelPending = useCallback(() => {
+    const pend = pendingConfirmRef.current;
+    const uid = myUserIdRef.current;
+    if (pend && pend.role === 'guest' && uid) {
+      dismissedPopupIdsRef.current.add(pend.room.id);
+      void confirmChannelRef.current?.send({
+        type: 'guest_cancelled',
+        roomId: pend.room.id,
+        guestId: uid,
+      });
+    }
+    guestJoinStartedRef.current = null;
+    pendingConfirmRef.current = null;
+    setPendingConfirm(null);
+    setConfirmBusy(false);
+    setConfirmError('');
+  }, []);
+
+  // Broadcast-phase Host Cancel (Host clicks Anile before confirming -> 0 HTG touched, challenge stays open)
+  const handleHostCancelPending = useCallback(() => {
+    const pend = pendingConfirmRef.current;
+    const uid = myUserIdRef.current;
+    if (pend && pend.role === 'host' && uid) {
+      void confirmChannelRef.current?.send({
+        type: 'host_cancelled',
+        roomId: pend.room.id,
+        hostId: uid,
+        guestId: pend.opponentId,
+      });
+    }
+    hostConfirmedRoomIdRef.current = null;
+    pendingConfirmRef.current = null;
+    setPendingConfirm(null);
+    setConfirmBusy(false);
+    setConfirmError('');
+  }, []);
+
+  // Broadcast-phase Host Accept (Host clicks Jwe -> signals Guest to join & auto-starts 90s match)
+  const handleHostAcceptPending = useCallback(() => {
+    const pend = pendingConfirmRef.current;
+    const uid = myUserIdRef.current;
+    if (!pend || pend.role !== 'host' || !uid || pend.hostConfirmed) return;
+
+    hostConfirmedRoomIdRef.current = pend.room.id;
+    const updated: PendingBasketConfirm = {
+      ...pend,
+      hostConfirmed: true,
+      confirmedAt: Date.now(),
+    };
+    pendingConfirmRef.current = updated;
+    setPendingConfirm(updated);
+    setConfirmBusy(true);
+    setConfirmError('');
+
+    void confirmChannelRef.current?.send({
+      type: 'host_confirmed',
+      roomId: pend.room.id,
+      hostId: uid,
+      guestId: pend.opponentId,
+    });
+  }, []);
+
+  // DB 'ready' phase Host clicks "Jwe" ('ready' -> 'playing')
   const handleHostLaunchMatch = useCallback(async () => {
     const room = activeOnlineRoomRef.current;
     if (!room || readyBusyRef.current) return;
@@ -972,9 +1415,10 @@ export default function BasketWorkspace({
     try {
       const res = await startBasketRoom(room.id);
       if (!res.ok || !res.room) {
-        setReadyActionError(res.error || 'Pa kapab lanse match la.');
+        setReadyActionError(res.error || 'Pa kapab demare match la.');
         return;
       }
+      hostConfirmedRoomIdRef.current = null;
       onlineSettledRef.current = false;
       setOnlineForfeitReason(null);
       setOnlineSettleError('');
@@ -986,7 +1430,7 @@ export default function BasketWorkspace({
     }
   }, []);
 
-  // Host cancels ('ready' -> 'cancelled', refunds BOTH) OR Guest leaves ('ready' -> 'waiting', refunds Guest)
+  // DB 'ready' phase: Host cancels ('ready' -> 'cancelled', refunds BOTH) OR Guest leaves ('ready' -> 'waiting', refunds Guest)
   const handleReadyCancel = useCallback(async () => {
     const room = activeOnlineRoomRef.current;
     if (!room || readyBusyRef.current) return;
@@ -1054,6 +1498,12 @@ export default function BasketWorkspace({
     activeOnlineRoom !== null &&
     activeOnlineRoom.status === 'ready' &&
     myUserId !== null;
+
+  const showPendingConfirmModal =
+    isActiveTab &&
+    view === 'lobby' &&
+    !showReadyModal &&
+    pendingConfirm !== null;
 
   const isHostOfActiveRoom =
     activeOnlineRoom !== null && myUserId !== null && activeOnlineRoom.host_id === myUserId;
@@ -1174,11 +1624,38 @@ export default function BasketWorkspace({
           onOpenWallet={onOpenWallet}
           onChallengeCreated={handleRoomCreated}
           onChallengeJoined={handleRoomJoined}
+          onRequestChallenge={handleRequestPublicChallenge}
           onChallengeCancelled={handleRoomCancelled}
         />
       )}
 
-      {/* 2-step Host Launch Confirmation Modals (status === 'ready') */}
+      {/* 2-step Broadcast Confirmation Modals (DEFI PIBLIK · AN ATANT / KONFIMASYON) */}
+      {showPendingConfirmModal && pendingConfirm && pendingConfirm.role === 'guest' && (
+        <BasketPendingHostModal
+          room={pendingConfirm.room}
+          hostProfile={profilesById[pendingConfirm.opponentId] ?? null}
+          hostNameOverride={pendingConfirm.opponentName}
+          hostAvatarOverride={pendingConfirm.opponentAvatarUrl}
+          busy={confirmBusy}
+          error={confirmError}
+          onCancel={handleGuestCancelPending}
+        />
+      )}
+
+      {showPendingConfirmModal && pendingConfirm && pendingConfirm.role === 'host' && (
+        <BasketHostConfirmModal
+          room={pendingConfirm.room}
+          guestProfile={profilesById[pendingConfirm.opponentId] ?? null}
+          guestNameOverride={pendingConfirm.opponentName}
+          guestAvatarOverride={pendingConfirm.opponentAvatarUrl}
+          busy={confirmBusy}
+          error={confirmError}
+          onLaunch={handleHostAcceptPending}
+          onCancel={handleHostCancelPending}
+        />
+      )}
+
+      {/* DB 'ready' Confirmation Modals (when room already locked in DB) */}
       {showReadyModal && activeOnlineRoom && isHostOfActiveRoom && (
         <BasketHostConfirmModal
           room={activeOnlineRoom}
@@ -1202,19 +1679,20 @@ export default function BasketWorkspace({
         />
       )}
 
-      {/* Real-time Public Challenge Notification Popup (never shown to creator) */}
+      {/* Real-time & Tab-Entry Public Challenge Notification Popup (never shown to creator) */}
       {isActiveTab &&
         view === 'lobby' &&
         !showReadyModal &&
+        !showPendingConfirmModal &&
         !activeOnlineRoom &&
         popupChallenge &&
         popupChallenge.host_id !== myUserId && (
           <BasketPublicChallengePopup
             challenge={popupChallenge}
             hostProfile={profilesById[popupChallenge.host_id] ?? null}
-            accepting={popupAccepting}
+            accepting={false}
             error={popupError}
-            onAccept={(challenge) => void handleAcceptPopup(challenge)}
+            onAccept={handleRequestPublicChallenge}
             onDismiss={handleDismissPopup}
           />
         )}

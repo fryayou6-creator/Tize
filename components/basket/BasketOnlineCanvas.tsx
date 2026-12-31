@@ -16,6 +16,7 @@ import {
   COURT,
   formatBasketClock,
 } from '@/lib/basket';
+import { playSharedTone } from '@/lib/sound';
 import { supabase } from '@/lib/supabase';
 import { formatHTG } from '@/lib/types';
 
@@ -230,36 +231,15 @@ function resetPositions(sim: OnlineSim, possession: 'host' | 'guest' | 'center')
   }
 }
 
+const MAX_ONLINE_BASKET_POPS = 10;
+
 function playBeep(
   freq: number,
   duration: number,
   type: OscillatorType = 'triangle',
   gainPeak = 0.075
 ) {
-  if (typeof window === 'undefined') return;
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, ctx.currentTime);
-    gain.gain.setValueAtTime(0.001, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(gainPeak, ctx.currentTime + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + duration + 0.02);
-    osc.onended = () => {
-      void ctx.close().catch(() => {});
-    };
-  } catch {
-    // ignore audio errors
-  }
+  playSharedTone(freq, duration, type, gainPeak);
 }
 
 export default function BasketOnlineCanvas({
@@ -415,6 +395,9 @@ export default function BasketOnlineCanvas({
         sim.netSway.right = pkt.nr;
         sim.elapsed = pkt.el;
         if (pkt.pop && pkt.pop.text) {
+          if (sim.pops.length >= MAX_ONLINE_BASKET_POPS) {
+            sim.pops.shift();
+          }
           sim.pops.push({
             x: pkt.pop.x,
             y: pkt.pop.y,
@@ -520,6 +503,7 @@ export default function BasketOnlineCanvas({
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    const activeSim = simRef.current;
 
     let rafId = 0;
     let lastTs = performance.now();
@@ -528,11 +512,18 @@ export default function BasketOnlineCanvas({
     let cancelled = false;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(COURT.width * dpr);
-    canvas.height = Math.round(COURT.height * dpr);
+    const targetW = Math.round(COURT.width * dpr);
+    const targetH = Math.round(COURT.height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const addPop = (sim: OnlineSim, x: number, y: number, text: string, color: string) => {
+      if (sim.pops.length >= MAX_ONLINE_BASKET_POPS) {
+        sim.pops.shift();
+      }
       sim.pops.push({ x, y, text, color, life: 1.05, maxLife: 1.05 });
       sim.pendingNetPop = { x, y, text, color };
     };
@@ -589,6 +580,8 @@ export default function BasketOnlineCanvas({
     const finishMatch = (sim: OnlineSim) => {
       if (sim.ended) return;
       sim.ended = true;
+      sim.pops = [];
+      sim.ball.trail = [];
       emitStatePacket(sim);
       playBeep(sim.hostScore === sim.guestScore ? 392 : 587, 0.18, 'triangle', 0.09);
       if (!reportedRef.current) {
@@ -1543,6 +1536,8 @@ export default function BasketOnlineCanvas({
     return () => {
       cancelled = true;
       window.cancelAnimationFrame(rafId);
+      activeSim.pops = [];
+      activeSim.ball.trail = [];
     };
   }, [isActiveTab, isHost, isMatchOver, myRole]);
 

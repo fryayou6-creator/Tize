@@ -305,9 +305,28 @@ export default function TizeApp() {
       : null
     : null;
 
+  const toastTimerRef = useRef<number | null>(null);
+  const balanceRefreshTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    const refreshTimers = balanceRefreshTimersRef.current;
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      refreshTimers.forEach((id) => window.clearTimeout(id));
+      refreshTimers.length = 0;
+    };
+  }, []);
+
   const showErrorToast = useCallback((msg: string) => {
     setToastError(msg);
-    window.setTimeout(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
       setToastError((curr) => (curr === msg ? null : curr));
     }, 6000);
   }, []);
@@ -497,7 +516,7 @@ export default function TizeApp() {
       const item = dominoRoomToHistoryItem(room, userId);
       if (item) mapped.push(item);
     }
-    setRemoteDominoHistory(mapped);
+    setRemoteDominoHistory(mapped.slice(0, 100));
   }, []);
 
   const handleRecordDominoHistory = useCallback((item: DominoMatchHistoryItem) => {
@@ -781,16 +800,19 @@ export default function TizeApp() {
           // committed milliseconds after the winning move event.
           const uid = latestProfile.id;
           const uemail = latestProfile.email;
-          window.setTimeout(() => {
+          const t1 = window.setTimeout(() => {
+            balanceRefreshTimersRef.current = balanceRefreshTimersRef.current.filter((id) => id !== t1);
             if (profileRef.current?.id === uid) {
               void refreshProfileAndTransactions(uid, uemail);
             }
           }, 900);
-          window.setTimeout(() => {
+          const t2 = window.setTimeout(() => {
+            balanceRefreshTimersRef.current = balanceRefreshTimersRef.current.filter((id) => id !== t2);
             if (profileRef.current?.id === uid) {
               void refreshProfileAndTransactions(uid, uemail);
             }
           }, 2500);
+          balanceRefreshTimersRef.current.push(t1, t2);
         }
         return;
       }
@@ -2461,7 +2483,7 @@ export default function TizeApp() {
       console.error('[Tizè deposit] Supabase error:', res.error);
       return { ok: false, error: res.error || 'Nou pa rive voye demann rechaj la.' };
     }
-    setRemoteTransactions((prev) => [res.tx!, ...prev]);
+    setRemoteTransactions((prev) => [res.tx!, ...prev].slice(0, 100));
     return { ok: true };
   };
 
@@ -2495,7 +2517,7 @@ export default function TizeApp() {
       console.error('[Tizè withdraw] Supabase error:', res.error);
       return { ok: false, error: res.error || 'Nou pa rive voye demann retrè a.' };
     }
-    setRemoteTransactions((prev) => [res.tx!, ...prev]);
+    setRemoteTransactions((prev) => [res.tx!, ...prev].slice(0, 100));
     return { ok: true };
   };
 

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { AlertCircle, Check, Copy, Loader2, LogIn, X } from 'lucide-react';
 import { computeBetBreakdown } from '@/lib/gomoku-core';
@@ -117,11 +117,16 @@ export default function OnlineRoomModal({
     }
   };
 
+  useEffect(() => {
+    if (!copied) return;
+    const t = window.setTimeout(() => setCopied(false), 1800);
+    return () => window.clearTimeout(t);
+  }, [copied]);
+
   const handleCopyCode = async (code: string) => {
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
     } catch {
       // ignore clipboard errors
     }

@@ -65,6 +65,7 @@ create policy "Lekti chanm Basket piblik oswa pa jwè a"
 -- Aktive Realtime sou tab basket_rooms sèlman
 do $$
 begin
+  alter table public.basket_rooms replica identity full;
   alter publication supabase_realtime add table public.basket_rooms;
 exception
   when duplicate_object then null;

@@ -57,6 +57,44 @@ export interface BasketRoom {
   updated_at?: string | null;
 }
 
+export type BasketConfirmEvent =
+  | {
+      type: 'guest_pending';
+      roomId: string;
+      guestId: string;
+      guestUsername: string;
+      guestAvatarUrl?: string | null;
+      sentAt: number;
+    }
+  | {
+      type: 'guest_cancelled';
+      roomId: string;
+      guestId: string;
+    }
+  | {
+      type: 'host_confirmed';
+      roomId: string;
+      hostId: string;
+      guestId: string;
+    }
+  | {
+      type: 'host_cancelled';
+      roomId: string;
+      hostId: string;
+      guestId?: string;
+    }
+  | {
+      type: 'guest_joined';
+      roomId: string;
+      guestId: string;
+    }
+  | {
+      type: 'guest_join_failed';
+      roomId: string;
+      guestId: string;
+      error: string;
+    };
+
 export const BASKET_MIN_BET = 250;
 export const BASKET_PRESET_BETS = [250, 500, 1000, 2500] as const;
 

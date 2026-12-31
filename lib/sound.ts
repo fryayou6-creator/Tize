@@ -4,19 +4,66 @@ let audioCtx: AudioContext | null = null;
 
 function getContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
-  if (!audioCtx) {
-    const AudioContextClass =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext })
-        .webkitAudioContext;
-    if (AudioContextClass) {
-      audioCtx = new AudioContextClass();
+  try {
+    if (!audioCtx || audioCtx.state === 'closed') {
+      const AudioContextClass =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      if (AudioContextClass) {
+        audioCtx = new AudioContextClass();
+      }
     }
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  } catch {
+    return null;
   }
-  if (audioCtx && audioCtx.state === 'suspended') {
-    audioCtx.resume().catch(() => {});
+}
+
+function attachNodeCleanup(osc: OscillatorNode, gain: GainNode) {
+  osc.onended = () => {
+    try {
+      osc.disconnect();
+    } catch {
+      // ignore disconnect errors
+    }
+    try {
+      gain.disconnect();
+    } catch {
+      // ignore disconnect errors
+    }
+  };
+}
+
+export function playSharedTone(
+  freq: number,
+  duration: number,
+  type: OscillatorType = 'triangle',
+  gainPeak = 0.08
+) {
+  const ctx = getContext();
+  if (!ctx) return;
+
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    attachNodeCleanup(osc, gain);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  } catch {
+    // ignore audio errors
   }
-  return audioCtx;
 }
 
 export function playStoneSound(player: 1 | 2, enabled: boolean) {
@@ -37,6 +84,7 @@ export function playStoneSound(player: 1 | 2, enabled: boolean) {
 
   osc.connect(gain);
   gain.connect(ctx.destination);
+  attachNodeCleanup(osc, gain);
   osc.start(now);
   osc.stop(now + 0.085);
 }
@@ -58,6 +106,7 @@ export function playWinSound(enabled: boolean) {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    attachNodeCleanup(osc, gain);
     osc.start(now);
     osc.stop(now + 0.35);
   });
@@ -80,6 +129,7 @@ export function playLossSound(enabled: boolean) {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    attachNodeCleanup(osc, gain);
     osc.start(now);
     osc.stop(now + 0.3);
   });
@@ -100,6 +150,7 @@ export function playClickSound(enabled: boolean) {
   gain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
   osc.connect(gain);
   gain.connect(ctx.destination);
+  attachNodeCleanup(osc, gain);
   osc.start(now);
   osc.stop(now + 0.045);
 }

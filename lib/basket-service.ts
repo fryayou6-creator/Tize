@@ -2,6 +2,7 @@
 
 import { supabase, supabaseAnonKey, supabaseUrl } from './supabase';
 import {
+  BasketConfirmEvent,
   BasketMatchHistoryItem,
   BasketMatchResult,
   BasketRoom,
@@ -9,6 +10,8 @@ import {
   basketRoomToHistoryItem,
   normalizeBasketRoomCode,
 } from './basket';
+
+let basketChannelSeq = 0;
 
 function extractNumber(raw: unknown): number | undefined {
   if (typeof raw === 'number' && Number.isFinite(raw)) return Math.round(raw);
@@ -606,7 +609,7 @@ export function subscribeToPublicBasketChallenges(
   if (!supabase) return () => {};
   const client = supabase;
   const channel = client
-    .channel('basket-public-lobby')
+    .channel(`basket-public-lobby-${++basketChannelSeq}`)
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'basket_rooms' },
@@ -639,7 +642,7 @@ export function subscribeToBasketRoom(
   if (!supabase || !roomId) return () => {};
   const client = supabase;
   const channel = client
-    .channel(`basket-room-watch-${roomId}`)
+    .channel(`basket-room-watch-${roomId}-${++basketChannelSeq}`)
     .on(
       'postgres_changes',
       {
@@ -657,5 +660,81 @@ export function subscribeToBasketRoom(
 
   return () => {
     void client.removeChannel(channel);
+  };
+}
+
+export interface BasketConfirmChannelHandle {
+  send: (event: BasketConfirmEvent) => Promise<void>;
+  close: () => void;
+}
+
+// Dedicated Realtime broadcast channel for instant 2-step Basket public challenge
+// confirmation (DEFI PIBLIK · AN ATANT / KONFIMASYON) — isolated from Gomoku & Domino.
+export function openBasketConfirmChannel(
+  roomId: string,
+  onEvent: (event: BasketConfirmEvent) => void,
+  onSubscribed?: () => void
+): BasketConfirmChannelHandle {
+  if (!supabase || !roomId) {
+    return {
+      send: async () => {},
+      close: () => {},
+    };
+  }
+
+  const client = supabase;
+  let subscribed = false;
+  let closed = false;
+  const pendingQueue: BasketConfirmEvent[] = [];
+
+  const channel = client
+    .channel(`basket-confirm-${roomId}`, {
+      config: {
+        broadcast: { self: false, ack: false },
+      },
+    })
+    .on('broadcast', { event: 'confirm' }, ({ payload }) => {
+      if (closed || !payload || typeof payload !== 'object') return;
+      const evt = payload as BasketConfirmEvent;
+      if (evt.roomId !== roomId) return;
+      onEvent(evt);
+    })
+    .subscribe((status) => {
+      if (closed) return;
+      if (status === 'SUBSCRIBED') {
+        subscribed = true;
+        while (pendingQueue.length > 0) {
+          const next = pendingQueue.shift();
+          if (next) {
+            void channel.send({
+              type: 'broadcast',
+              event: 'confirm',
+              payload: next,
+            });
+          }
+        }
+        onSubscribed?.();
+      }
+    });
+
+  return {
+    send: async (event: BasketConfirmEvent) => {
+      if (closed) return;
+      if (!subscribed) {
+        pendingQueue.push(event);
+        return;
+      }
+      await channel.send({
+        type: 'broadcast',
+        event: 'confirm',
+        payload: event,
+      });
+    },
+    close: () => {
+      if (closed) return;
+      closed = true;
+      pendingQueue.length = 0;
+      void client.removeChannel(channel);
+    },
   };
 }

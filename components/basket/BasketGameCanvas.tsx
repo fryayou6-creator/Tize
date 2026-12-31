@@ -22,6 +22,7 @@ import {
   formatBasketDifficulty,
 } from '@/lib/basket';
 
+import { playSharedTone } from '@/lib/sound';
 import { formatHTG } from '@/lib/types';
 
 export interface BasketFinishedSummary {
@@ -249,36 +250,15 @@ function resetPositionsForInbound(sim: GameSim, possession: 'player' | 'bot' | '
   }
 }
 
+const MAX_BASKET_POPS = 10;
+
 function playBeep(
   freq: number,
   duration: number,
   type: OscillatorType = 'triangle',
   gainPeak = 0.08
 ) {
-  if (typeof window === 'undefined') return;
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, ctx.currentTime);
-    gain.gain.setValueAtTime(0.001, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(gainPeak, ctx.currentTime + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + duration + 0.02);
-    osc.onended = () => {
-      void ctx.close().catch(() => {});
-    };
-  } catch {
-    // ignore audio errors
-  }
+  playSharedTone(freq, duration, type, gainPeak);
 }
 
 export default function BasketGameCanvas({
@@ -415,11 +395,30 @@ export default function BasketGameCanvas({
     let lastTs = performance.now();
     let hudTimer = 0;
     let cancelled = false;
+    const pendingTimers = new Set<number>();
+
+    const scheduleBeep = (
+      freq: number,
+      duration: number,
+      type: OscillatorType,
+      gainPeak: number,
+      delayMs: number
+    ) => {
+      const id = window.setTimeout(() => {
+        pendingTimers.delete(id);
+        if (!cancelled) playBeep(freq, duration, type, gainPeak);
+      }, delayMs);
+      pendingTimers.add(id);
+    };
 
     const resizeCanvas = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(COURT.width * dpr);
-      canvas.height = Math.round(COURT.height * dpr);
+      const targetW = Math.round(COURT.width * dpr);
+      const targetH = Math.round(COURT.height * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resizeCanvas();
@@ -427,6 +426,8 @@ export default function BasketGameCanvas({
     const finishMatch = (sim: GameSim) => {
       if (sim.ended) return;
       sim.ended = true;
+      sim.pops = [];
+      sim.ball.trail = [];
       const result: BasketMatchResult =
         sim.myScore > sim.botScore
           ? 'win'
@@ -436,7 +437,7 @@ export default function BasketGameCanvas({
 
       if (result === 'win') {
         playBeep(523, 0.14, 'triangle', 0.1);
-        window.setTimeout(() => playBeep(659, 0.22, 'triangle', 0.1), 130);
+        scheduleBeep(659, 0.22, 'triangle', 0.1, 130);
       } else if (result === 'loss') {
         playBeep(260, 0.22, 'sawtooth', 0.06);
       } else {
@@ -470,6 +471,9 @@ export default function BasketGameCanvas({
     };
 
     const addPop = (sim: GameSim, x: number, y: number, text: string, color: string) => {
+      if (sim.pops.length >= MAX_BASKET_POPS) {
+        sim.pops.shift();
+      }
       sim.pops.push({ x, y, text, color, life: 1.1, maxLife: 1.1 });
     };
 
@@ -628,7 +632,7 @@ export default function BasketGameCanvas({
           sim.timeLeft = COURT.suddenDeathSec;
           addPop(sim, COURT.centerX, 155, 'SUDDEN DEATH!', '#f59e0b');
           playBeep(587, 0.16, 'triangle', 0.1);
-          window.setTimeout(() => playBeep(587, 0.22, 'triangle', 0.1), 160);
+          scheduleBeep(587, 0.22, 'triangle', 0.1, 160);
         } else {
           finishMatch(sim);
           return;
@@ -1001,7 +1005,7 @@ export default function BasketGameCanvas({
             );
             playBeep(pts === 3 ? 660 : 523, 0.14, 'triangle', 0.1);
             if (pts === 3 || swish) {
-              window.setTimeout(() => playBeep(880, 0.18, 'triangle', 0.09), 90);
+              scheduleBeep(880, 0.18, 'triangle', 0.09, 90);
             }
             if (sim.suddenDeath) {
               finishMatch(sim);
@@ -1834,6 +1838,10 @@ export default function BasketGameCanvas({
     return () => {
       cancelled = true;
       window.cancelAnimationFrame(rafId);
+      pendingTimers.forEach((id) => window.clearTimeout(id));
+      pendingTimers.clear();
+      simRef.current.pops = [];
+      simRef.current.ball.trail = [];
     };
   }, [difficulty, isActiveTab, isMatchOver, matchSeed]);
 

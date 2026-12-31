@@ -540,6 +540,7 @@ interface BasketPublicChallengeModalProps {
   onOpenWallet: (tab: 'deposit' | 'withdraw') => void;
   onChallengeCreated: (room: BasketRoom, newBalance?: number) => void;
   onChallengeJoined: (room: BasketRoom, newBalance?: number) => void;
+  onRequestChallenge?: (room: BasketRoom) => void;
   onChallengeCancelled: (roomId: string, newBalance?: number) => void;
 }
 
@@ -554,6 +555,7 @@ export function BasketPublicChallengeModal({
   onOpenWallet,
   onChallengeCreated,
   onChallengeJoined,
+  onRequestChallenge,
   onChallengeCancelled,
 }: BasketPublicChallengeModalProps) {
   const [tab, setTab] = useState<'list' | 'create'>('list');
@@ -617,6 +619,13 @@ export function BasketPublicChallengeModal({
     }
     if (room.stake > balance) {
       setError(`Balans ou ensifizan (${formatHTG(balance)}) pou aksepte defi ${formatHTG(room.stake)} sa a.`);
+      return;
+    }
+
+    // 2-step confirmation flow (matching Gomoku/Domino):
+    // open DEFI PIBLIK · AN ATANT without calling joinBasketRoom or deducting HTG yet.
+    if (onRequestChallenge) {
+      onRequestChallenge(room);
       return;
     }
 
@@ -1075,6 +1084,8 @@ export function BasketPublicChallengePopup({
 interface BasketPendingHostModalProps {
   room: BasketRoom;
   hostProfile?: BasketPlayerProfile | null;
+  hostNameOverride?: string;
+  hostAvatarOverride?: string | null;
   busy: boolean;
   error?: string;
   onCancel: () => void;
@@ -1083,12 +1094,16 @@ interface BasketPendingHostModalProps {
 export function BasketPendingHostModal({
   room,
   hostProfile,
+  hostNameOverride,
+  hostAvatarOverride,
   busy,
   error,
   onCancel,
 }: BasketPendingHostModalProps) {
-  const hostName = hostProfile?.username || room.host_username || 'Kreyatè a';
-  const hostAvatar = hostProfile?.avatar_url ?? room.host_avatar_url ?? null;
+  const hostName =
+    hostProfile?.username || hostNameOverride || room.host_username || 'Kreyatè a';
+  const hostAvatar =
+    hostProfile?.avatar_url ?? hostAvatarOverride ?? room.host_avatar_url ?? null;
 
   return (
     <div
@@ -1153,22 +1168,15 @@ export function BasketPendingHostModal({
           </div>
         )}
 
-        <div className="space-y-2">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onCancel}
-            className="w-full h-11 flex items-center justify-center gap-2 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/15 text-sm font-semibold text-[#a1a1aa] hover:text-white disabled:opacity-50 transition"
-          >
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <X className="h-4 w-4" />}
-            <span>Anile</span>
-          </button>
-          {!room.is_free && room.stake > 0 && (
-            <p className="text-[11px] text-[#71717a]">
-              Si w anile, {formatHTG(room.stake)} ou a ap retounen sou balans ou.
-            </p>
-          )}
-        </div>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onCancel}
+          className="w-full h-11 flex items-center justify-center gap-2 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/15 text-sm font-semibold text-[#a1a1aa] hover:text-white disabled:opacity-50 transition"
+        >
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <X className="h-4 w-4" />}
+          <span>Anile</span>
+        </button>
       </motion.div>
     </div>
   );
@@ -1180,6 +1188,8 @@ export function BasketPendingHostModal({
 interface BasketHostConfirmModalProps {
   room: BasketRoom;
   guestProfile?: BasketPlayerProfile | null;
+  guestNameOverride?: string;
+  guestAvatarOverride?: string | null;
   busy: boolean;
   error?: string;
   onLaunch: () => void;
@@ -1189,13 +1199,17 @@ interface BasketHostConfirmModalProps {
 export function BasketHostConfirmModal({
   room,
   guestProfile,
+  guestNameOverride,
+  guestAvatarOverride,
   busy,
   error,
   onLaunch,
   onCancel,
 }: BasketHostConfirmModalProps) {
-  const guestName = guestProfile?.username || room.guest_username || 'Advèsè';
-  const guestAvatar = guestProfile?.avatar_url ?? room.guest_avatar_url ?? null;
+  const guestName =
+    guestProfile?.username || guestNameOverride || room.guest_username || 'Advèsè';
+  const guestAvatar =
+    guestProfile?.avatar_url ?? guestAvatarOverride ?? room.guest_avatar_url ?? null;
 
   return (
     <div
