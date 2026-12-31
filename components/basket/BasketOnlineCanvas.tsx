@@ -107,6 +107,43 @@ interface PlayerInputState {
   shootActionTap: boolean;
 }
 
+interface GuestTargetState {
+  hasHost: boolean;
+  hasGuest: boolean;
+  hasBall: boolean;
+  host: {
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    facing: 1 | -1;
+    grounded: boolean;
+    shootAnim: number;
+    charging: boolean;
+    chargePower: number;
+  };
+  guest: {
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    facing: 1 | -1;
+    grounded: boolean;
+    shootAnim: number;
+    charging: boolean;
+    chargePower: number;
+  };
+  ball: {
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    spin: number;
+    owner: 'host' | 'guest' | null;
+    shotValue: 2 | 3;
+  };
+}
+
 interface OnlineSim {
   host: Actor;
   guest: Actor;
@@ -324,6 +361,44 @@ export default function BasketOnlineCanvas({
   const guestLastStateSeqRef = useRef(0);
   const guestHasSyncedRef = useRef(isHost);
   const guestLastPacketAtRef = useRef(0);
+  const guestLocalJumpAtRef = useRef(0);
+  const guestLocalShotAtRef = useRef(0);
+  const targetStateRef = useRef<GuestTargetState>({
+    hasHost: false,
+    hasGuest: false,
+    hasBall: false,
+    host: {
+      x: 118,
+      y: COURT.floorY,
+      vx: 0,
+      vy: 0,
+      facing: 1,
+      grounded: true,
+      shootAnim: 0,
+      charging: false,
+      chargePower: 0,
+    },
+    guest: {
+      x: 302,
+      y: COURT.floorY,
+      vx: 0,
+      vy: 0,
+      facing: -1,
+      grounded: true,
+      shootAnim: 0,
+      charging: false,
+      chargePower: 0,
+    },
+    ball: {
+      x: COURT.centerX,
+      y: 230,
+      vx: 0,
+      vy: -70,
+      spin: 0,
+      owner: null,
+      shotValue: 2,
+    },
+  });
   const forceStateEmitRef = useRef<(() => void) | null>(null);
   const activeLeftPointerRef = useRef<number | null>(null);
   const activeRightPointerRef = useRef<number | null>(null);
@@ -431,6 +506,11 @@ export default function BasketOnlineCanvas({
     guestLastStateSeqRef.current = 0;
     guestHasSyncedRef.current = false;
     guestLastPacketAtRef.current = 0;
+    guestLocalJumpAtRef.current = 0;
+    guestLocalShotAtRef.current = 0;
+    targetStateRef.current.hasHost = false;
+    targetStateRef.current.hasGuest = false;
+    targetStateRef.current.hasBall = false;
 
     const channel = client.channel(`basket-match-${roomId}`, {
       config: { broadcast: { self: false, ack: false } },
@@ -439,6 +519,10 @@ export default function BasketOnlineCanvas({
 
     const playSfxCode = (code: BasketOnlineSfxCode) => {
       const enabled = soundEnabledRef.current;
+      const nowMs = performance.now();
+      // Skip echoed jump/shot sounds that Guest already played locally for instant feedback
+      if (!isHost && code === 'j' && nowMs - guestLocalJumpAtRef.current < 360) return;
+      if (!isHost && code === 'sg' && nowMs - guestLocalShotAtRef.current < 360) return;
       switch (code) {
         case 'd':
           playBasketDribble(enabled);
@@ -523,41 +607,99 @@ export default function BasketOnlineCanvas({
         }
         const sim = simRef.current;
 
+        const target = targetStateRef.current;
+
         if (Array.isArray(pkt.h) && pkt.h.length >= 9 && pkt.h.every((v) => typeof v === 'number' && Number.isFinite(v))) {
-          sim.host.x = pkt.h[0];
-          sim.host.y = pkt.h[1];
-          sim.host.vx = pkt.h[2];
-          sim.host.facing = pkt.h[3] >= 0 ? 1 : -1;
-          sim.host.grounded = pkt.h[4] === 1;
-          sim.host.shootAnim = pkt.h[5];
-          sim.host.charging = pkt.h[6] === 1;
-          sim.host.chargePower = pkt.h[7];
-          sim.host.vy = pkt.h[8];
+          const isFirst = !target.hasHost;
+          target.hasHost = true;
+          target.host.x = pkt.h[0];
+          target.host.y = pkt.h[1];
+          target.host.vx = pkt.h[2];
+          target.host.facing = pkt.h[3] >= 0 ? 1 : -1;
+          target.host.grounded = pkt.h[4] === 1;
+          target.host.shootAnim = pkt.h[5];
+          target.host.charging = pkt.h[6] === 1;
+          target.host.chargePower = pkt.h[7];
+          target.host.vy = pkt.h[8];
+          if (isFirst || Math.hypot(pkt.h[0] - sim.host.x, pkt.h[1] - sim.host.y) > 95) {
+            sim.host.x = pkt.h[0];
+            sim.host.y = pkt.h[1];
+            sim.host.vx = pkt.h[2];
+            sim.host.vy = pkt.h[8];
+            sim.host.facing = target.host.facing;
+            sim.host.grounded = target.host.grounded;
+            sim.host.shootAnim = target.host.shootAnim;
+            sim.host.charging = target.host.charging;
+            sim.host.chargePower = target.host.chargePower;
+          } else {
+            sim.host.vx = target.host.vx;
+            sim.host.vy = target.host.vy;
+            sim.host.facing = target.host.facing;
+            sim.host.grounded = target.host.grounded;
+            sim.host.shootAnim = target.host.shootAnim;
+            sim.host.charging = target.host.charging;
+            sim.host.chargePower = target.host.chargePower;
+          }
         }
         if (Array.isArray(pkt.g) && pkt.g.length >= 9 && pkt.g.every((v) => typeof v === 'number' && Number.isFinite(v))) {
-          sim.guest.x = pkt.g[0];
-          sim.guest.y = pkt.g[1];
-          sim.guest.vx = pkt.g[2];
-          sim.guest.facing = pkt.g[3] >= 0 ? 1 : -1;
-          sim.guest.grounded = pkt.g[4] === 1;
-          sim.guest.shootAnim = pkt.g[5];
-          sim.guest.charging = pkt.g[6] === 1;
-          sim.guest.chargePower = pkt.g[7];
-          sim.guest.vy = pkt.g[8];
+          const isFirst = !target.hasGuest;
+          const distG = Math.hypot(pkt.g[0] - sim.guest.x, pkt.g[1] - sim.guest.y);
+          const recentJump = now - guestLocalJumpAtRef.current < 220;
+          const recentShot = now - guestLocalShotAtRef.current < 220;
+          target.hasGuest = true;
+          target.guest.x = pkt.g[0];
+          target.guest.y = pkt.g[1];
+          target.guest.vx = pkt.g[2];
+          target.guest.facing = pkt.g[3] >= 0 ? 1 : -1;
+          target.guest.grounded = pkt.g[4] === 1;
+          target.guest.shootAnim = pkt.g[5];
+          target.guest.charging = pkt.g[6] === 1;
+          target.guest.chargePower = pkt.g[7];
+          target.guest.vy = pkt.g[8];
+          if (isFirst || distG > 95) {
+            sim.guest.x = pkt.g[0];
+            sim.guest.y = pkt.g[1];
+            sim.guest.vx = pkt.g[2];
+            sim.guest.vy = pkt.g[8];
+            sim.guest.facing = target.guest.facing;
+            sim.guest.grounded = target.guest.grounded;
+            sim.guest.shootAnim = target.guest.shootAnim;
+            sim.guest.charging = target.guest.charging;
+            sim.guest.chargePower = target.guest.chargePower;
+          } else {
+            if (!recentJump) {
+              sim.guest.grounded = target.guest.grounded;
+              sim.guest.vy = target.guest.vy;
+            }
+            if (!recentShot) {
+              sim.guest.charging = target.guest.charging;
+              sim.guest.chargePower = target.guest.chargePower;
+              sim.guest.shootAnim = Math.max(sim.guest.shootAnim, target.guest.shootAnim);
+            }
+          }
         }
         if (Array.isArray(pkt.b) && pkt.b.length >= 7 && pkt.b.every((v) => typeof v === 'number' && Number.isFinite(v))) {
-          sim.ball.prevY = sim.ball.y;
-          sim.ball.x = pkt.b[0];
-          sim.ball.y = pkt.b[1];
+          const isFirst = !target.hasBall;
+          const owner: 'host' | 'guest' | null =
+            pkt.b[5] === 1 ? 'host' : pkt.b[5] === 2 ? 'guest' : null;
+          const distB = Math.hypot(pkt.b[0] - sim.ball.x, pkt.b[1] - sim.ball.y);
+          target.hasBall = true;
+          target.ball.x = pkt.b[0];
+          target.ball.y = pkt.b[1];
+          target.ball.vx = pkt.b[2];
+          target.ball.vy = pkt.b[3];
+          target.ball.spin = pkt.b[4];
+          target.ball.owner = owner;
+          target.ball.shotValue = pkt.b[6] === 3 ? 3 : 2;
+          sim.ball.owner = owner;
+          sim.ball.shotValue = target.ball.shotValue;
           sim.ball.vx = pkt.b[2];
           sim.ball.vy = pkt.b[3];
-          sim.ball.spin = pkt.b[4];
-          sim.ball.owner = pkt.b[5] === 1 ? 'host' : pkt.b[5] === 2 ? 'guest' : null;
-          sim.ball.shotValue = pkt.b[6] === 3 ? 3 : 2;
-          if (sim.ball.owner === null) {
-            sim.ball.trail.push({ x: sim.ball.x, y: sim.ball.y });
-            if (sim.ball.trail.length > 12) sim.ball.trail.shift();
-          } else {
+          if (isFirst || distB > 110) {
+            sim.ball.prevY = pkt.b[1];
+            sim.ball.x = pkt.b[0];
+            sim.ball.y = pkt.b[1];
+            sim.ball.spin = pkt.b[4];
             sim.ball.trail = [];
           }
         }
@@ -728,18 +870,26 @@ export default function BasketOnlineCanvas({
         e.preventDefault();
         if (!input.left) {
           input.left = true;
+          if (!isHost) simRef.current.guest.facing = -1;
           emitInput();
         }
       } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
         e.preventDefault();
         if (!input.right) {
           input.right = true;
+          if (!isHost) simRef.current.guest.facing = 1;
           emitInput();
         }
       } else if (e.code === 'ArrowUp' || e.code === 'KeyW') {
         e.preventDefault();
         if (!e.repeat) {
           input.jumpPressed = true;
+          if (!isHost && simRef.current.guest.grounded) {
+            simRef.current.guest.vy = COURT.playerJumpVy;
+            simRef.current.guest.grounded = false;
+            guestLocalJumpAtRef.current = performance.now();
+            playBeep(175, 0.05, 'sine', 0.025, soundEnabledRef.current);
+          }
           emitInput({ jumpPressed: true });
         }
       } else if (e.code === 'Space' || e.code === 'Enter') {
@@ -747,6 +897,17 @@ export default function BasketOnlineCanvas({
         if (!e.repeat) {
           input.shootHeld = true;
           input.shootActionTap = true;
+          if (!isHost) {
+            const g = simRef.current.guest;
+            guestLocalShotAtRef.current = performance.now();
+            if (simRef.current.ball.owner === 'guest') {
+              g.charging = true;
+              g.chargePower = 0.12;
+              g.chargeDir = 1;
+            } else {
+              g.shootAnim = 0.22;
+            }
+          }
           emitInput({ shootActionTap: true });
         }
       }
@@ -764,6 +925,13 @@ export default function BasketOnlineCanvas({
         if (input.shootHeld) {
           input.shootHeld = false;
           input.shootReleased = true;
+          if (!isHost && simRef.current.guest.charging) {
+            simRef.current.guest.charging = false;
+            simRef.current.guest.chargePower = 0;
+            simRef.current.guest.shootAnim = 0.3;
+            guestLocalShotAtRef.current = performance.now();
+            playBeep(340, 0.08, 'sine', 0.05, soundEnabledRef.current);
+          }
           emitInput({ shootReleased: true });
         }
       }
@@ -1379,10 +1547,14 @@ export default function BasketOnlineCanvas({
 
     const stepGuestVisuals = (dt: number) => {
       const sim = simRef.current;
+      const target = targetStateRef.current;
       if (!sim || !sim.host || !sim.guest || !sim.ball) return;
       const safeDt = Number.isFinite(dt) ? dt : 0;
-      const packetAgeMs =
-        guestLastPacketAtRef.current > 0 ? performance.now() - guestLastPacketAtRef.current : 999;
+      const factor = Math.min(1, safeDt * 14);
+      const minX = COURT.leftWallX + COURT.playerRadius + 14;
+      const maxX = COURT.rightWallX - COURT.playerRadius - 14;
+      const now = performance.now();
+
       if (guestHasSyncedRef.current && !sim.ended) {
         sim.elapsed = (Number.isFinite(sim.elapsed) ? sim.elapsed : 0) + safeDt;
         const currentTimeLeft = Number.isFinite(sim.timeLeft) ? sim.timeLeft : COURT.matchDurationSec;
@@ -1391,58 +1563,115 @@ export default function BasketOnlineCanvas({
         sim.netSway.left = (Number.isFinite(sim.netSway.left) ? sim.netSway.left : 0) * swayDecay;
         sim.netSway.right = (Number.isFinite(sim.netSway.right) ? sim.netSway.right : 0) * swayDecay;
 
-        if (packetAgeMs < 140) {
-          for (const actor of [sim.host, sim.guest]) {
-            if (!actor || !Number.isFinite(actor.x) || !Number.isFinite(actor.y)) continue;
-            const actorVx = Number.isFinite(actor.vx) ? actor.vx : 0;
-            const actorVy = Number.isFinite(actor.vy) ? actor.vy : 0;
-            actor.shootAnim = Math.max(0, (Number.isFinite(actor.shootAnim) ? actor.shootAnim : 0) - safeDt);
-            if (actor.charging) {
-              const pwr = Number.isFinite(actor.chargePower) ? actor.chargePower : 0.1;
-              actor.chargePower = Math.min(1, Math.max(0.1, pwr + actor.chargeDir * safeDt * 1.18));
-              if (actor.chargePower >= 1) actor.chargeDir = -1;
-              else if (actor.chargePower <= 0.1) actor.chargeDir = 1;
-            }
-            const minX = COURT.leftWallX + COURT.playerRadius + 14;
-            const maxX = COURT.rightWallX - COURT.playerRadius - 14;
-            actor.x = Math.max(minX, Math.min(maxX, actor.x + actorVx * safeDt * 0.65));
-            if (!actor.grounded) {
-              actor.vy = actorVy + COURT.gravityPlayer * safeDt;
-              actor.y = Math.min(COURT.floorY, actor.y + actor.vy * safeDt * 0.65);
-              if (actor.y >= COURT.floorY) {
-                actor.y = COURT.floorY;
-                actor.vy = 0;
-                actor.grounded = true;
-              }
+        // 1) Smooth lerp for Host actor
+        sim.host.shootAnim = Math.max(0, (Number.isFinite(sim.host.shootAnim) ? sim.host.shootAnim : 0) - safeDt);
+        if (sim.host.charging) {
+          const pwr = Number.isFinite(sim.host.chargePower) ? sim.host.chargePower : 0.1;
+          sim.host.chargePower = Math.min(1, Math.max(0.1, pwr + sim.host.chargeDir * safeDt * 1.18));
+          if (sim.host.chargePower >= 1) sim.host.chargeDir = -1;
+          else if (sim.host.chargePower <= 0.1) sim.host.chargeDir = 1;
+        }
+        if (target.hasHost) {
+          const dh = Math.hypot(target.host.x - sim.host.x, target.host.y - sim.host.y);
+          if (dh > 95) {
+            sim.host.x = target.host.x;
+            sim.host.y = target.host.y;
+          } else {
+            sim.host.x += (target.host.x - sim.host.x) * factor;
+            sim.host.y += (target.host.y - sim.host.y) * factor;
+          }
+          sim.host.x = Math.max(minX, Math.min(maxX, sim.host.x));
+          sim.host.y = Math.min(COURT.floorY, sim.host.y);
+        }
+
+        // 2) Immediate local prediction + gentle lerp reconciliation for Guest actor
+        const inp = localInputRef.current;
+        const moveDir = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+        const guestLocalSpeed = COURT.playerSpeed * (sim.guest.charging ? 0.55 : 1);
+        sim.guest.shootAnim = Math.max(0, (Number.isFinite(sim.guest.shootAnim) ? sim.guest.shootAnim : 0) - safeDt);
+        if (sim.guest.charging) {
+          sim.guest.facing = -1;
+          const pwr = Number.isFinite(sim.guest.chargePower) ? sim.guest.chargePower : 0.1;
+          sim.guest.chargePower = Math.min(1, Math.max(0.1, pwr + sim.guest.chargeDir * safeDt * 1.18));
+          if (sim.guest.chargePower >= 1) sim.guest.chargeDir = -1;
+          else if (sim.guest.chargePower <= 0.1) sim.guest.chargeDir = 1;
+        } else if (moveDir !== 0) {
+          sim.guest.facing = moveDir > 0 ? 1 : -1;
+        }
+        if (moveDir !== 0) {
+          sim.guest.vx = moveDir * guestLocalSpeed;
+          sim.guest.x = Math.max(minX, Math.min(maxX, sim.guest.x + sim.guest.vx * safeDt));
+        }
+        if (!sim.guest.grounded) {
+          const gVy = Number.isFinite(sim.guest.vy) ? sim.guest.vy : 0;
+          sim.guest.vy = gVy + COURT.gravityPlayer * safeDt;
+          sim.guest.y = Math.min(COURT.floorY, sim.guest.y + sim.guest.vy * safeDt);
+          if (sim.guest.y >= COURT.floorY) {
+            sim.guest.y = COURT.floorY;
+            sim.guest.vy = 0;
+            sim.guest.grounded = true;
+          }
+        }
+        if (target.hasGuest) {
+          const dg = Math.hypot(target.guest.x - sim.guest.x, target.guest.y - sim.guest.y);
+          if (dg > 95) {
+            sim.guest.x = target.guest.x;
+            sim.guest.y = target.guest.y;
+            sim.guest.vy = target.guest.vy;
+            sim.guest.grounded = target.guest.grounded;
+          } else {
+            const recentJump = now - guestLocalJumpAtRef.current < 220;
+            const reconcileX = moveDir !== 0 ? Math.min(1, safeDt * 5.5) : factor;
+            sim.guest.x += (target.guest.x - sim.guest.x) * reconcileX;
+            if (!recentJump) {
+              sim.guest.y += (target.guest.y - sim.guest.y) * factor;
             }
           }
-          if (
-            sim.ball.owner === null &&
-            Number.isFinite(sim.ball.x) &&
-            Number.isFinite(sim.ball.y)
-          ) {
-            const ballVx = Number.isFinite(sim.ball.vx) ? sim.ball.vx : 0;
-            const ballVy = Number.isFinite(sim.ball.vy) ? sim.ball.vy : 0;
-            sim.ball.prevY = sim.ball.y;
-            sim.ball.vy = ballVy + COURT.gravityBall * safeDt;
-            sim.ball.x = Math.max(
-              COURT.leftWallX + COURT.ballRadius,
-              Math.min(COURT.rightWallX - COURT.ballRadius, sim.ball.x + ballVx * safeDt * 0.65)
-            );
-            sim.ball.y = Math.max(
-              12 + COURT.ballRadius,
-              Math.min(COURT.floorY - COURT.ballRadius, sim.ball.y + sim.ball.vy * safeDt * 0.65)
-            );
-            sim.ball.spin = (Number.isFinite(sim.ball.spin) ? sim.ball.spin : 0) + ballVx * 0.028 * safeDt;
+          sim.guest.x = Math.max(minX, Math.min(maxX, sim.guest.x));
+          sim.guest.y = Math.min(COURT.floorY, sim.guest.y);
+        }
+
+        // 3) Smooth lerp for Ball (attach locally while Guest is dribbling for zero input lag)
+        if (target.hasBall) {
+          const tb = target.ball;
+          const db = Math.hypot(tb.x - sim.ball.x, tb.y - sim.ball.y);
+          sim.ball.prevY = sim.ball.y;
+          if (db > 110) {
+            sim.ball.x = tb.x;
+            sim.ball.y = tb.y;
+            sim.ball.spin = tb.spin;
+            sim.ball.trail = [];
+          } else if (tb.owner === 'guest' && sim.ball.owner === 'guest') {
+            const targetBallX = sim.guest.charging
+              ? sim.guest.x - 12
+              : sim.guest.x + sim.guest.facing * 19;
+            const targetBallY = sim.guest.charging
+              ? sim.guest.y - COURT.playerHeight + 8
+              : sim.guest.y - 30 + (sim.guest.grounded ? Math.abs(Math.sin(sim.elapsed * 11 + 1.5)) * 12 : 0);
+            const ballFactor = Math.min(1, safeDt * 22);
+            sim.ball.x += (targetBallX - sim.ball.x) * ballFactor;
+            sim.ball.y += (targetBallY - sim.ball.y) * ballFactor;
+            sim.ball.spin += (tb.spin - sim.ball.spin) * factor;
+            sim.ball.trail = [];
+          } else {
+            sim.ball.x += (tb.x - sim.ball.x) * factor;
+            sim.ball.y += (tb.y - sim.ball.y) * factor;
+            sim.ball.spin += (tb.spin - sim.ball.spin) * factor;
+            if (tb.owner === null) {
+              sim.ball.trail.push({ x: sim.ball.x, y: sim.ball.y });
+              if (sim.ball.trail.length > 12) sim.ball.trail.shift();
+            } else {
+              sim.ball.trail = [];
+            }
           }
         }
       }
       if (sim.flashAlpha > 0) {
-        sim.flashAlpha = Math.max(0, sim.flashAlpha - dt * 1.15);
+        sim.flashAlpha = Math.max(0, sim.flashAlpha - safeDt * 1.15);
       }
       for (let i = sim.pops.length - 1; i >= 0; i--) {
-        sim.pops[i].life -= dt;
-        sim.pops[i].y -= 34 * dt;
+        sim.pops[i].life -= safeDt;
+        sim.pops[i].y -= 34 * safeDt;
         if (sim.pops[i].life <= 0) sim.pops.splice(i, 1);
       }
     };
@@ -1753,7 +1982,7 @@ export default function BasketOnlineCanvas({
       if (isHost) {
         stepHostPhysics(dt);
         netTimer += dt;
-        if (netTimer >= 0.04) {
+        if (netTimer >= 0.085) {
           netTimer = 0;
           emitStatePacket(simRef.current);
         }
@@ -1801,12 +2030,21 @@ export default function BasketOnlineCanvas({
   const setDirInput = (dir: 'left' | 'right', active: boolean) => {
     if (localInputRef.current[dir] !== active) {
       localInputRef.current[dir] = active;
+      if (!isHost && active && !simRef.current.guest.charging) {
+        simRef.current.guest.facing = dir === 'right' ? 1 : -1;
+      }
       sendGuestInput();
     }
   };
 
   const triggerJump = () => {
     localInputRef.current.jumpPressed = true;
+    if (!isHost && simRef.current.guest.grounded) {
+      simRef.current.guest.vy = COURT.playerJumpVy;
+      simRef.current.guest.grounded = false;
+      guestLocalJumpAtRef.current = performance.now();
+      playBeep(175, 0.05, 'sine', 0.025, soundEnabledRef.current);
+    }
     sendGuestInput({ jumpPressed: true });
   };
 
@@ -1814,6 +2052,17 @@ export default function BasketOnlineCanvas({
     if (!localInputRef.current.shootHeld) {
       localInputRef.current.shootHeld = true;
       localInputRef.current.shootActionTap = true;
+      if (!isHost) {
+        const g = simRef.current.guest;
+        guestLocalShotAtRef.current = performance.now();
+        if (simRef.current.ball.owner === 'guest') {
+          g.charging = true;
+          g.chargePower = 0.12;
+          g.chargeDir = 1;
+        } else {
+          g.shootAnim = 0.22;
+        }
+      }
       sendGuestInput({ shootActionTap: true });
     }
   };
@@ -1822,6 +2071,13 @@ export default function BasketOnlineCanvas({
     if (localInputRef.current.shootHeld) {
       localInputRef.current.shootHeld = false;
       localInputRef.current.shootReleased = true;
+      if (!isHost && simRef.current.guest.charging) {
+        simRef.current.guest.charging = false;
+        simRef.current.guest.chargePower = 0;
+        simRef.current.guest.shootAnim = 0.3;
+        guestLocalShotAtRef.current = performance.now();
+        playBeep(340, 0.08, 'sine', 0.05, soundEnabledRef.current);
+      }
       sendGuestInput({ shootReleased: true });
     }
   };
