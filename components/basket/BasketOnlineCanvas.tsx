@@ -9,6 +9,8 @@ import {
   Home,
   Loader2,
   Users,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
   BasketRoom,
@@ -16,7 +18,25 @@ import {
   COURT,
   formatBasketClock,
 } from '@/lib/basket';
-import { playSharedTone } from '@/lib/sound';
+import {
+  drawBasketBallDetailed,
+  drawBasketBallShadow,
+  drawBasketCourtBackdrop,
+  drawBasketHoopDetailed,
+  drawBasketPopBadges,
+  drawBasketScoreFlash,
+} from '@/lib/basket-render';
+import {
+  loadBasketSoundEnabled,
+  playBasketBackboardHit,
+  playBasketBuzzerTick,
+  playBasketDribble,
+  playBasketRimClank,
+  playBasketSwish,
+  playBasketWhistle,
+  playSharedTone,
+  saveBasketSoundEnabled,
+} from '@/lib/sound';
 import { supabase } from '@/lib/supabase';
 import { formatHTG } from '@/lib/types';
 
@@ -112,6 +132,11 @@ interface OnlineSim {
   contactContestToggle: boolean;
   elapsed: number;
   ended: boolean;
+  flashAlpha: number;
+  flashColor: string;
+  lastBuzzerSec: number;
+  lastDribbleAt: number;
+  lastRimSoundAt: number;
   pendingNetPop?: { x: number; y: number; text: string; color: string };
 }
 
@@ -170,6 +195,11 @@ function createInitialOnlineSim(): OnlineSim {
     contactContestToggle: false,
     elapsed: 0,
     ended: false,
+    flashAlpha: 0,
+    flashColor: '#fde047',
+    lastBuzzerSec: 6,
+    lastDribbleAt: 0,
+    lastRimSoundAt: 0,
   };
 }
 
@@ -237,9 +267,10 @@ function playBeep(
   freq: number,
   duration: number,
   type: OscillatorType = 'triangle',
-  gainPeak = 0.075
+  gainPeak = 0.075,
+  enabled = true
 ) {
-  playSharedTone(freq, duration, type, gainPeak);
+  playSharedTone(freq, duration, type, gainPeak, enabled);
 }
 
 export default function BasketOnlineCanvas({
@@ -295,15 +326,34 @@ export default function BasketOnlineCanvas({
     isCharging: false,
   });
 
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadBasketSoundEnabled());
+  const soundEnabledRef = useRef(soundEnabled);
+
   const isRoomClosed =
     room.status === 'finished' || room.status === 'forfeited' || room.status === 'draw';
   const isMatchOver = isRoomClosed || forfeitReason !== null;
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
 
   useEffect(() => {
     onFinishMatchRef.current = onFinishMatch;
     onScoreSnapshotRef.current = onScoreSnapshot;
     opponentNameRef.current = opponentName;
   }, [onFinishMatch, onScoreSnapshot, opponentName]);
+
+  const handleToggleSound = () => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      soundEnabledRef.current = next;
+      saveBasketSoundEnabled(next);
+      if (next) {
+        playSharedTone(520, 0.06, 'triangle', 0.06, true);
+      }
+      return next;
+    });
+  };
 
   // Helper: guest pushes current input snapshot to host immediately
   const sendGuestInput = (overrides?: Partial<PlayerInputState>) => {
@@ -386,6 +436,7 @@ export default function BasketOnlineCanvas({
             sim.ball.trail = [];
           }
         }
+        const wasEnded = sim.ended;
         sim.hostScore = pkt.hs;
         sim.guestScore = pkt.gs;
         sim.timeLeft = pkt.tl;
@@ -394,7 +445,40 @@ export default function BasketOnlineCanvas({
         sim.netSway.left = pkt.nl;
         sim.netSway.right = pkt.nr;
         sim.elapsed = pkt.el;
+        if (pkt.tl > 0 && pkt.tl <= 5) {
+          const ceilSec = Math.ceil(pkt.tl);
+          if (ceilSec < sim.lastBuzzerSec) {
+            sim.lastBuzzerSec = ceilSec;
+            playBasketBuzzerTick(soundEnabledRef.current);
+          }
+        }
+        if (sim.ended && !wasEnded) {
+          sim.flashAlpha = 0;
+          playBasketWhistle(soundEnabledRef.current);
+        }
         if (pkt.pop && pkt.pop.text) {
+          if (pkt.pop.text.includes('+3')) {
+            sim.flashAlpha = 0.24;
+            sim.flashColor = '#fde047';
+            playBasketSwish(
+              soundEnabledRef.current,
+              true,
+              pkt.pop.text.includes('SWISH'),
+              pkt.pop.x > COURT.centerX
+            );
+          } else if (pkt.pop.text.includes('+2')) {
+            const isSwish = pkt.pop.text.includes('SWISH');
+            if (isSwish && pkt.pop.x < COURT.centerX) {
+              sim.flashAlpha = 0.12;
+              sim.flashColor = '#86efac';
+            }
+            playBasketSwish(
+              soundEnabledRef.current,
+              false,
+              isSwish,
+              pkt.pop.x > COURT.centerX
+            );
+          }
           if (sim.pops.length >= MAX_ONLINE_BASKET_POPS) {
             sim.pops.shift();
           }
@@ -582,8 +666,9 @@ export default function BasketOnlineCanvas({
       sim.ended = true;
       sim.pops = [];
       sim.ball.trail = [];
+      sim.flashAlpha = 0;
       emitStatePacket(sim);
-      playBeep(sim.hostScore === sim.guestScore ? 392 : 587, 0.18, 'triangle', 0.09);
+      playBasketWhistle(soundEnabledRef.current);
       if (!reportedRef.current) {
         reportedRef.current = true;
         onFinishMatchRef.current(sim.hostScore, sim.guestScore);
@@ -639,7 +724,7 @@ export default function BasketOnlineCanvas({
       actor.chargePower = 0;
       actor.chargeDir = 1;
       actor.shootAnim = 0.3;
-      playBeep(shootsRight ? 410 : 340, 0.08, 'sine', 0.055);
+      playBeep(shootsRight ? 410 : 340, 0.08, 'sine', 0.05, soundEnabledRef.current);
     };
 
     const collideCircleWithRim = (ball: BallState, rimX: number, rimY: number) => {
@@ -660,7 +745,11 @@ export default function BasketOnlineCanvas({
           ball.vy = (ball.vy - (1 + restitution) * dot * ny) * 0.9;
           ball.spin = -ball.spin * 0.65 + ball.vx * 0.015;
           ball.rimTouches += 1;
-          playBeep(205, 0.05, 'square', 0.03);
+          const nowSim = simRef.current;
+          if (nowSim.elapsed - nowSim.lastRimSoundAt > 0.09) {
+            nowSim.lastRimSoundAt = nowSim.elapsed;
+            playBasketRimClank(soundEnabledRef.current);
+          }
         }
       }
     };
@@ -690,7 +779,11 @@ export default function BasketOnlineCanvas({
           ball.vx = (ball.vx - (1 + restitution) * dot * nx) * 0.92;
           ball.vy = (ball.vy - (1 + restitution) * dot * ny) * 0.9;
           ball.spin *= -0.7;
-          playBeep(175, 0.05, 'triangle', 0.035);
+          const nowSim = simRef.current;
+          if (nowSim.elapsed - nowSim.lastRimSoundAt > 0.08) {
+            nowSim.lastRimSoundAt = nowSim.elapsed;
+            playBasketBackboardHit(soundEnabledRef.current);
+          }
         }
       }
     };
@@ -725,7 +818,7 @@ export default function BasketOnlineCanvas({
       if (jump && actor.grounded) {
         actor.vy = COURT.playerJumpVy;
         actor.grounded = false;
-        playBeep(175, 0.05, 'sine', 0.025);
+        playBeep(175, 0.05, 'sine', 0.025, soundEnabledRef.current);
       }
 
       if (sim.ball.owner === role) {
@@ -762,7 +855,7 @@ export default function BasketOnlineCanvas({
             opp.charging = false;
             opp.chargePower = 0;
             addPop(sim, actor.x, actor.y - 74, 'VÒLÈ!', role === 'host' ? '#fbbf24' : '#67e8f9');
-            playBeep(480, 0.075, 'triangle', 0.065);
+            playBeep(480, 0.075, 'triangle', 0.065, soundEnabledRef.current);
           }
         }
       }
@@ -781,6 +874,9 @@ export default function BasketOnlineCanvas({
         if (sim.pops[i].life <= 0) sim.pops.splice(i, 1);
       }
 
+      if (sim.flashAlpha > 0) {
+        sim.flashAlpha = Math.max(0, sim.flashAlpha - dt * 1.15);
+      }
       if (sim.resetPause > 0) {
         sim.resetPause -= dt;
         sim.ball.prevY = sim.ball.y;
@@ -789,6 +885,10 @@ export default function BasketOnlineCanvas({
         sim.ball.y += sim.ball.vy * dt;
         if (sim.ball.y + COURT.ballRadius > COURT.floorY) {
           sim.ball.y = COURT.floorY - COURT.ballRadius;
+          if (Math.abs(sim.ball.vy) > 95 && sim.elapsed - sim.lastDribbleAt > 0.14) {
+            sim.lastDribbleAt = sim.elapsed;
+            playBasketDribble(soundEnabledRef.current);
+          }
           sim.ball.vy = -Math.abs(sim.ball.vy) * 0.45;
           sim.ball.vx *= 0.82;
         }
@@ -799,6 +899,13 @@ export default function BasketOnlineCanvas({
       }
 
       sim.timeLeft -= dt;
+      if (sim.timeLeft > 0 && sim.timeLeft <= 5) {
+        const ceilSec = Math.ceil(sim.timeLeft);
+        if (ceilSec < sim.lastBuzzerSec) {
+          sim.lastBuzzerSec = ceilSec;
+          playBasketBuzzerTick(soundEnabledRef.current);
+        }
+      }
       if (sim.timeLeft <= 0) {
         sim.timeLeft = 0;
         if (sim.hostScore !== sim.guestScore) {
@@ -808,6 +915,7 @@ export default function BasketOnlineCanvas({
         if (!sim.suddenDeath) {
           sim.suddenDeath = true;
           sim.timeLeft = COURT.suddenDeathSec;
+          sim.lastBuzzerSec = 6;
           addPop(sim, COURT.centerX, 155, 'SUDDEN DEATH!', '#f59e0b');
         } else {
           finishMatch(sim);
@@ -929,6 +1037,10 @@ export default function BasketOnlineCanvas({
 
         if (ball.y + COURT.ballRadius > COURT.floorY) {
           ball.y = COURT.floorY - COURT.ballRadius;
+          if (Math.abs(ball.vy) > 90 && sim.elapsed - sim.lastDribbleAt > 0.12) {
+            sim.lastDribbleAt = sim.elapsed;
+            playBasketDribble(soundEnabledRef.current);
+          }
           ball.vy = Math.abs(ball.vy) > 90 ? -Math.abs(ball.vy) * 0.72 : 0;
           ball.vx *= 0.87;
         }
@@ -959,8 +1071,15 @@ export default function BasketOnlineCanvas({
             const swish = ball.rimTouches === 0;
             sim.hostScore += pts;
             sim.netSway.right = 1.25;
+            if (pts === 3) {
+              sim.flashAlpha = 0.26;
+              sim.flashColor = '#fde047';
+            } else if (swish) {
+              sim.flashAlpha = 0.12;
+              sim.flashColor = '#86efac';
+            }
             addPop(sim, COURT.rightRimCenterX, COURT.rimY - 24, swish ? `SWISH +${pts}!` : `+${pts}!`, pts === 3 ? '#fbbf24' : '#ffffff');
-            playBeep(pts === 3 ? 660 : 523, 0.14, 'triangle', 0.09);
+            playBasketSwish(soundEnabledRef.current, pts === 3, swish, !isHost);
             if (sim.suddenDeath) {
               finishMatch(sim);
               return;
@@ -973,8 +1092,15 @@ export default function BasketOnlineCanvas({
             const swish = ball.rimTouches === 0;
             sim.guestScore += pts;
             sim.netSway.left = 1.25;
+            if (pts === 3) {
+              sim.flashAlpha = 0.26;
+              sim.flashColor = '#fde047';
+            } else if (swish) {
+              sim.flashAlpha = 0.12;
+              sim.flashColor = '#86efac';
+            }
             addPop(sim, COURT.leftRimCenterX, COURT.rimY - 24, swish ? `SWISH +${pts}!` : `+${pts}!`, '#67e8f9');
-            playBeep(pts === 3 ? 620 : 440, 0.14, 'triangle', 0.08);
+            playBasketSwish(soundEnabledRef.current, pts === 3, swish, isHost);
             if (sim.suddenDeath) {
               finishMatch(sim);
               return;
@@ -1017,51 +1143,14 @@ export default function BasketOnlineCanvas({
 
     const stepGuestVisuals = (dt: number) => {
       const sim = simRef.current;
+      if (sim.flashAlpha > 0) {
+        sim.flashAlpha = Math.max(0, sim.flashAlpha - dt * 1.15);
+      }
       for (let i = sim.pops.length - 1; i >= 0; i--) {
         sim.pops[i].life -= dt;
         sim.pops[i].y -= 34 * dt;
         if (sim.pops[i].life <= 0) sim.pops.splice(i, 1);
       }
-    };
-
-    const drawCloud = (cx: number, cy: number, scale: number) => {
-      ctx.save();
-      ctx.fillStyle = 'rgba(255, 250, 240, 0.72)';
-      ctx.beginPath();
-      ctx.arc(cx, cy, 16 * scale, 0, Math.PI * 2);
-      ctx.arc(cx + 15 * scale, cy - 6 * scale, 20 * scale, 0, Math.PI * 2);
-      ctx.arc(cx + 34 * scale, cy - 2 * scale, 15 * scale, 0, Math.PI * 2);
-      ctx.arc(cx + 20 * scale, cy + 4 * scale, 14 * scale, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    };
-
-    const drawPalmTree = (tx: number, baseY: number, height: number, lean: number) => {
-      ctx.save();
-      const topX = tx + lean;
-      const topY = baseY - height;
-      ctx.strokeStyle = 'rgba(67, 41, 31, 0.45)';
-      ctx.lineWidth = 6;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(tx, baseY);
-      ctx.quadraticCurveTo(tx + lean * 0.3, baseY - height * 0.55, topX, topY);
-      ctx.stroke();
-
-      ctx.strokeStyle = 'rgba(22, 101, 52, 0.45)';
-      ctx.lineWidth = 4;
-      for (const a of [-2.6, -2.0, -1.2, -0.5, 0.25, 0.9]) {
-        ctx.beginPath();
-        ctx.moveTo(topX, topY);
-        ctx.quadraticCurveTo(
-          topX + Math.cos(a) * 18,
-          topY + Math.sin(a) * 12 - 6,
-          topX + Math.cos(a) * 32,
-          topY + Math.sin(a) * 20 + 8
-        );
-        ctx.stroke();
-      }
-      ctx.restore();
     };
 
     const drawCartoonActor = (actor: Actor, isHostActor: boolean, hasBall: boolean) => {
@@ -1224,57 +1313,7 @@ export default function BasketOnlineCanvas({
     };
 
     const drawHoop = (side: 'left' | 'right', sway: number) => {
-      const isLeft = side === 'left';
-      const bbX = isLeft ? COURT.leftBackboardX : COURT.rightBackboardX;
-      const rimInner = isLeft ? COURT.leftRimInnerX : COURT.rightRimInnerX;
-      const rimOuter = isLeft ? COURT.leftRimOuterX : COURT.rightRimOuterX;
-      const minRim = Math.min(rimInner, rimOuter);
-      const maxRim = Math.max(rimInner, rimOuter);
-      const rimColor = isLeft ? '#3b82f6' : '#ef4444';
-
-      ctx.save();
-      const poleX = isLeft ? 8 : COURT.width - 18;
-      ctx.fillStyle = '#334155';
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2;
-      ctx.fillRect(poleX, COURT.backboardTopY + 12, 10, COURT.floorY - (COURT.backboardTopY + 12));
-      ctx.fillStyle = isLeft ? '#1d4ed8' : '#ea580c';
-      ctx.beginPath();
-      ctx.roundRect(poleX - 2, COURT.floorY - 92, 14, 92, 3);
-      ctx.fill();
-      ctx.stroke();
-
-      const boardLeft = isLeft ? bbX : bbX - COURT.backboardWidth;
-      ctx.fillStyle = '#f8fafc';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.roundRect(boardLeft, COURT.backboardTopY, COURT.backboardWidth, COURT.backboardBottomY - COURT.backboardTopY, 3);
-      ctx.fill();
-      ctx.stroke();
-
-      const swayX = sway * (isLeft ? 9 : -9);
-      const netBottomY = COURT.rimY + 34;
-      const w = maxRim - minRim;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
-      ctx.lineWidth = 2;
-      for (let i = 0; i <= 4; i++) {
-        const t = i / 4;
-        ctx.beginPath();
-        ctx.moveTo(minRim + 3 + t * (w - 6), COURT.rimY + 2);
-        ctx.lineTo(minRim + 10 + t * (w - 20) + swayX, netBottomY);
-        ctx.stroke();
-      }
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 8.5;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(minRim, COURT.rimY);
-      ctx.lineTo(maxRim, COURT.rimY);
-      ctx.stroke();
-      ctx.strokeStyle = rimColor;
-      ctx.lineWidth = 5;
-      ctx.stroke();
-      ctx.restore();
+      drawBasketHoopDetailed(ctx, side, sway);
     };
 
     const drawShotChargeOverlay = (sim: OnlineSim) => {
@@ -1352,77 +1391,17 @@ export default function BasketOnlineCanvas({
     const render = () => {
       const sim = simRef.current;
 
-      const skyGrad = ctx.createLinearGradient(0, 0, 0, COURT.floorY);
-      skyGrad.addColorStop(0, '#0ea5e9');
-      skyGrad.addColorStop(0.55, '#7dd3fc');
-      skyGrad.addColorStop(0.84, '#fed7aa');
-      skyGrad.addColorStop(1, '#fdba74');
-      ctx.fillStyle = skyGrad;
-      ctx.fillRect(0, 0, COURT.width, COURT.floorY);
-
-      const sunGrad = ctx.createRadialGradient(315, 92, 10, 315, 92, 74);
-      sunGrad.addColorStop(0, 'rgba(255, 251, 235, 0.95)');
-      sunGrad.addColorStop(0.45, 'rgba(253, 224, 71, 0.45)');
-      sunGrad.addColorStop(1, 'rgba(253, 224, 71, 0)');
-      ctx.fillStyle = sunGrad;
-      ctx.fillRect(230, 10, 175, 170);
-
-      drawCloud(72, 82, 0.9);
-      drawCloud(192, 118, 0.72);
-      drawCloud(320, 152, 0.65);
-
-      ctx.fillStyle = 'rgba(51, 65, 85, 0.24)';
-      for (const [bx, by, bw, bh] of [
-        [20, 355, 42, 117],
-        [66, 330, 36, 142],
-        [106, 368, 48, 104],
-        [162, 344, 42, 128],
-        [218, 322, 52, 150],
-        [274, 354, 44, 118],
-        [324, 336, 38, 136],
-        [366, 362, 42, 110],
-      ]) {
-        ctx.fillRect(bx, by, bw, bh);
-      }
-
-      drawPalmTree(44, COURT.floorY - 38, 118, 16);
-      drawPalmTree(380, COURT.floorY - 38, 126, -18);
-
-      const floorGrad = ctx.createLinearGradient(0, COURT.floorY, 0, COURT.height);
-      floorGrad.addColorStop(0, '#c27a3a');
-      floorGrad.addColorStop(0.35, '#a85f25');
-      floorGrad.addColorStop(1, '#6f3812');
-      ctx.fillStyle = floorGrad;
-      ctx.fillRect(0, COURT.floorY, COURT.width, COURT.height - COURT.floorY);
-
-      ctx.fillStyle = 'rgba(234, 88, 12, 0.35)';
-      ctx.fillRect(COURT.leftWallX, COURT.floorY, 82, COURT.height - COURT.floorY);
-      ctx.fillStyle = 'rgba(37, 99, 235, 0.35)';
-      ctx.fillRect(COURT.rightWallX - 82, COURT.floorY, 82, COURT.height - COURT.floorY);
-
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(COURT.leftWallX, COURT.floorY + 1);
-      ctx.lineTo(COURT.rightWallX, COURT.floorY + 1);
-      ctx.stroke();
-
-      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(COURT.centerX, COURT.floorY);
-      ctx.lineTo(COURT.centerX, COURT.height);
-      ctx.stroke();
-
-      // 3-point lines for both sides
-      ctx.strokeStyle = '#fde047';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(COURT.playerThreePtMaxX, COURT.floorY);
-      ctx.lineTo(COURT.playerThreePtMaxX, COURT.floorY + 34);
-      ctx.moveTo(COURT.botThreePtMinX, COURT.floorY);
-      ctx.lineTo(COURT.botThreePtMinX, COURT.floorY + 34);
-      ctx.stroke();
+      drawBasketCourtBackdrop(ctx, {
+        highlightLeftThree:
+          myRole === 'host' && sim.ball.owner === 'host' && sim.host.x <= COURT.playerThreePtMaxX,
+        highlightRightThree:
+          myRole === 'guest' && sim.ball.owner === 'guest' && sim.guest.x >= COURT.botThreePtMinX,
+        showLeftThreeLine: true,
+        showRightThreeLine: true,
+        leftKeyTint: 'rgba(234, 88, 12, 0.34)',
+        rightKeyTint: 'rgba(37, 99, 235, 0.34)',
+        elapsed: sim.elapsed,
+      });
 
       ctx.font = '900 10px sans-serif';
       ctx.textAlign = 'center';
@@ -1436,40 +1415,30 @@ export default function BasketOnlineCanvas({
       ctx.fillStyle = '#e0f2fe';
       ctx.fillText(!isHost ? 'OU ↓' : `${oppShort} ↓`, COURT.leftRimCenterX, COURT.backboardTopY - 12);
 
+      // Dynamic ball ground shadow
+      drawBasketBallShadow(ctx, sim.ball.x, sim.ball.y);
+
       drawCartoonActor(sim.host, true, sim.ball.owner === 'host');
       drawCartoonActor(sim.guest, false, sim.ball.owner === 'guest');
       drawShotChargeOverlay(sim);
 
-      // Ball trail & ball
-      for (let i = 0; i < sim.ball.trail.length; i++) {
-        const pt = sim.ball.trail[i];
-        const ratio = (i + 1) / (sim.ball.trail.length + 1);
-        ctx.fillStyle = `rgba(255, 255, 255, ${ratio * 0.55})`;
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 1.5 + ratio * 3.2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.save();
-      ctx.translate(sim.ball.x, sim.ball.y);
-      ctx.rotate(sim.ball.spin);
-      const grad = ctx.createRadialGradient(-4, -4, 1.5, 0, 0, COURT.ballRadius);
-      grad.addColorStop(0, '#fed7aa');
-      grad.addColorStop(0.5, '#f97316');
-      grad.addColorStop(1, '#c2410c');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(0, 0, COURT.ballRadius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#271409';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      ctx.restore();
+      drawBasketBallDetailed(
+        ctx,
+        sim.ball.x,
+        sim.ball.y,
+        sim.ball.spin,
+        sim.ball.trail,
+        sim.ball.shotValue,
+        sim.ball.owner === null
+      );
 
       drawHoop('left', sim.netSway.left);
       drawHoop('right', sim.netSway.right);
 
+      drawBasketScoreFlash(ctx, sim.flashAlpha, sim.flashColor);
+
       if (sim.suddenDeath) {
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
         ctx.beginPath();
         ctx.roundRect(COURT.centerX - 148, 16, 296, 26, 8);
         ctx.fill();
@@ -1479,18 +1448,7 @@ export default function BasketOnlineCanvas({
         ctx.fillText('SUDDEN DEATH · PWOCHEN PANYEN AN GENYEN', COURT.centerX, 33);
       }
 
-      for (const pop of sim.pops) {
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, pop.life / pop.maxLife);
-        ctx.font = '900 20px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = 4.5;
-        ctx.strokeText(pop.text, pop.x, pop.y);
-        ctx.fillStyle = pop.color;
-        ctx.fillText(pop.text, pop.x, pop.y);
-        ctx.restore();
-      }
+      drawBasketPopBadges(ctx, sim.pops);
     };
 
     const tick = (ts: number) => {
@@ -1538,6 +1496,7 @@ export default function BasketOnlineCanvas({
       window.cancelAnimationFrame(rafId);
       activeSim.pops = [];
       activeSim.ball.trail = [];
+      activeSim.flashAlpha = 0;
     };
   }, [isActiveTab, isHost, isMatchOver, myRole]);
 
@@ -1626,7 +1585,19 @@ export default function BasketOnlineCanvas({
             </div>
           </div>
 
-          <div className="w-10 shrink-0" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={handleToggleSound}
+            aria-label={soundEnabled ? 'Koupe son Basket la' : 'Limen son Basket la'}
+            title={soundEnabled ? 'Son ON' : 'Son OFF'}
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition ${
+              soundEnabled
+                ? 'border-orange-500/35 bg-orange-500/10 text-orange-300 hover:bg-orange-500/20'
+                : 'border-white/10 bg-[#0b0b0d] text-[#71717a] hover:text-white hover:bg-white/10'
+            }`}
+          >
+            {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          </button>
         </div>
       </div>
 

@@ -97,7 +97,7 @@ export default function RulesModal({
                     sou teren an.
                   </li>
                   <li>
-                    Bouton <strong className="text-white">Sote</strong> a dwat pou sote, bloke oswa
+                    Bouton <strong className="text-white">Sote</strong> a dwat pou sote, blòke oswa
                     pran rebon.
                   </li>
                   <li>
@@ -128,7 +128,7 @@ export default function RulesModal({
                   </li>
                   <li>
                     <strong className="text-orange-400">Anliy (Pati Prive &amp; Defi Piblik):</strong>{' '}
-                    Miz HTG yo bloke sou sèvè a anvan match la kòmanse; ganyan an pran{' '}
+                    Miz HTG yo blòke sou sèvè a anvan match la kòmanse; ganyan an pran{' '}
                     <strong className="text-emerald-400">90% pòt la</strong>, egalite ranbouse, epi
                     abandòn bay advèsè a viktwa a.
                   </li>

@@ -1,6 +1,7 @@
 'use client';
 
 let audioCtx: AudioContext | null = null;
+let noiseBuffer: AudioBuffer | null = null;
 
 function getContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -12,6 +13,7 @@ function getContext(): AudioContext | null {
           .webkitAudioContext;
       if (AudioContextClass) {
         audioCtx = new AudioContextClass();
+        noiseBuffer = null;
       }
     }
     if (audioCtx && audioCtx.state === 'suspended') {
@@ -23,27 +25,64 @@ function getContext(): AudioContext | null {
   }
 }
 
-function attachNodeCleanup(osc: OscillatorNode, gain: GainNode) {
-  osc.onended = () => {
-    try {
-      osc.disconnect();
-    } catch {
-      // ignore disconnect errors
-    }
-    try {
-      gain.disconnect();
-    } catch {
-      // ignore disconnect errors
+function getSharedNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  if (noiseBuffer && noiseBuffer.sampleRate === ctx.sampleRate) {
+    return noiseBuffer;
+  }
+  const length = Math.floor(ctx.sampleRate * 0.28);
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < length; i++) {
+    data[i] = Math.random() * 2 - 1;
+  }
+  noiseBuffer = buffer;
+  return buffer;
+}
+
+function attachNodeCleanup(...nodes: AudioNode[]) {
+  const first = nodes[0] as AudioScheduledSourceNode | undefined;
+  if (!first) return;
+  first.onended = () => {
+    for (const node of nodes) {
+      try {
+        node.disconnect();
+      } catch {
+        // ignore disconnect errors
+      }
     }
   };
+}
+
+export const BASKET_SOUND_STORAGE_KEY = 'tize_basket_sound_enabled';
+
+export function loadBasketSoundEnabled(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(BASKET_SOUND_STORAGE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function saveBasketSoundEnabled(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(BASKET_SOUND_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function playSharedTone(
   freq: number,
   duration: number,
   type: OscillatorType = 'triangle',
-  gainPeak = 0.08
+  gainPeak = 0.08,
+  enabled = true
 ) {
+  if (!enabled) return;
   const ctx = getContext();
   if (!ctx) return;
 
@@ -61,6 +100,205 @@ export function playSharedTone(
     attachNodeCleanup(osc, gain);
     osc.start(now);
     osc.stop(now + duration + 0.02);
+  } catch {
+    // ignore audio errors
+  }
+}
+
+export function playBasketDribble(enabled = true) {
+  if (!enabled) return;
+  const ctx = getContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(148, now);
+    osc.frequency.exponentialRampToValueAtTime(66, now + 0.065);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.095, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    attachNodeCleanup(osc, gain);
+    osc.start(now);
+    osc.stop(now + 0.08);
+  } catch {
+    // ignore audio errors
+  }
+}
+
+export function playBasketRimClank(enabled = true) {
+  if (!enabled) return;
+  const ctx = getContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const oscA = ctx.createOscillator();
+    const oscB = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const jitter = Math.random() * 26 - 13;
+    oscA.type = 'triangle';
+    oscB.type = 'square';
+    oscA.frequency.setValueAtTime(240 + jitter, now);
+    oscA.frequency.exponentialRampToValueAtTime(175, now + 0.09);
+    oscB.frequency.setValueAtTime(518 + jitter, now);
+    oscB.frequency.exponentialRampToValueAtTime(360, now + 0.065);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.055, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    oscA.connect(gain);
+    oscB.connect(gain);
+    gain.connect(ctx.destination);
+    attachNodeCleanup(oscA, oscB, gain);
+    oscA.start(now);
+    oscB.start(now);
+    oscA.stop(now + 0.1);
+    oscB.stop(now + 0.09);
+  } catch {
+    // ignore audio errors
+  }
+}
+
+export function playBasketBackboardHit(enabled = true) {
+  if (!enabled) return;
+  const ctx = getContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(210, now);
+    osc.frequency.exponentialRampToValueAtTime(102, now + 0.055);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.06, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.062);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    attachNodeCleanup(osc, gain);
+    osc.start(now);
+    osc.stop(now + 0.068);
+  } catch {
+    // ignore audio errors
+  }
+}
+
+export function playBasketSwish(
+  enabled = true,
+  isThree = false,
+  isSwish = true,
+  isOpponent = false
+) {
+  if (!enabled) return;
+  const ctx = getContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    // Soft filtered net swish
+    const noise = ctx.createBufferSource();
+    noise.buffer = getSharedNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(isSwish ? 2200 : 1550, now);
+    filter.frequency.exponentialRampToValueAtTime(900, now + 0.18);
+    filter.Q.value = 1.6;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(isSwish ? 0.11 : 0.065, now + 0.02);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    attachNodeCleanup(noise, filter, nGain);
+    noise.start(now);
+    noise.stop(now + 0.22);
+
+    // Subtle score chord (special bright chord for 3-pointers)
+    const chord = isOpponent
+      ? isThree
+        ? [349.23, 293.66]
+        : [311.13]
+      : isThree
+      ? [523.25, 659.25, 783.99, 1046.5]
+      : isSwish
+      ? [523.25, 659.25]
+      : [493.88, 659.25];
+
+    chord.forEach((freq, idx) => {
+      const start = now + idx * (isThree ? 0.055 : 0.045);
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = isOpponent ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(isOpponent ? 0.04 : isThree ? 0.08 : 0.065, start + 0.014);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + (isThree ? 0.34 : 0.2));
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      attachNodeCleanup(osc, gain);
+      osc.start(start);
+      osc.stop(start + (isThree ? 0.36 : 0.22));
+    });
+  } catch {
+    // ignore audio errors
+  }
+}
+
+export function playBasketBuzzerTick(enabled = true) {
+  if (!enabled) return;
+  const ctx = getContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(780, now);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.045, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    attachNodeCleanup(osc, gain);
+    osc.start(now);
+    osc.stop(now + 0.1);
+  } catch {
+    // ignore audio errors
+  }
+}
+
+export function playBasketWhistle(enabled = true) {
+  if (!enabled) return;
+  const ctx = getContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    // Authentic short referee whistle with mild warble
+    const carrier = ctx.createOscillator();
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    const gain = ctx.createGain();
+    carrier.type = 'sine';
+    carrier.frequency.setValueAtTime(2680, now);
+    carrier.frequency.linearRampToValueAtTime(2560, now + 0.42);
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(26, now);
+    lfoGain.gain.setValueAtTime(65, now);
+    lfo.connect(lfoGain);
+    lfoGain.connect(carrier.frequency);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.065, now + 0.025);
+    gain.gain.setValueAtTime(0.06, now + 0.32);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
+    carrier.connect(gain);
+    gain.connect(ctx.destination);
+    attachNodeCleanup(carrier, lfo, lfoGain, gain);
+    carrier.start(now);
+    lfo.start(now);
+    carrier.stop(now + 0.48);
+    lfo.stop(now + 0.48);
   } catch {
     // ignore audio errors
   }

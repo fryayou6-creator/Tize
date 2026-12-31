@@ -10,6 +10,8 @@ import {
   Home,
   Loader2,
   RotateCcw,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
   BASKET_DIFFICULTIES,
@@ -21,8 +23,25 @@ import {
   formatBasketClock,
   formatBasketDifficulty,
 } from '@/lib/basket';
-
-import { playSharedTone } from '@/lib/sound';
+import {
+  drawBasketBallDetailed,
+  drawBasketBallShadow,
+  drawBasketCourtBackdrop,
+  drawBasketHoopDetailed,
+  drawBasketPopBadges,
+  drawBasketScoreFlash,
+} from '@/lib/basket-render';
+import {
+  loadBasketSoundEnabled,
+  playBasketBackboardHit,
+  playBasketBuzzerTick,
+  playBasketDribble,
+  playBasketRimClank,
+  playBasketSwish,
+  playBasketWhistle,
+  playSharedTone,
+  saveBasketSoundEnabled,
+} from '@/lib/sound';
 import { formatHTG } from '@/lib/types';
 
 export interface BasketFinishedSummary {
@@ -125,6 +144,11 @@ interface GameSim {
   contactContestToggle: boolean;
   elapsed: number;
   ended: boolean;
+  flashAlpha: number;
+  flashColor: string;
+  lastBuzzerSec: number;
+  lastDribbleAt: number;
+  lastRimSoundAt: number;
 }
 
 function createInitialSim(): GameSim {
@@ -189,6 +213,11 @@ function createInitialSim(): GameSim {
     contactContestToggle: false,
     elapsed: 0,
     ended: false,
+    flashAlpha: 0,
+    flashColor: '#fde047',
+    lastBuzzerSec: 6,
+    lastDribbleAt: 0,
+    lastRimSoundAt: 0,
   };
 }
 
@@ -256,9 +285,10 @@ function playBeep(
   freq: number,
   duration: number,
   type: OscillatorType = 'triangle',
-  gainPeak = 0.08
+  gainPeak = 0.08,
+  enabled = true
 ) {
-  playSharedTone(freq, duration, type, gainPeak);
+  playSharedTone(freq, duration, type, gainPeak, enabled);
 }
 
 export default function BasketGameCanvas({
@@ -299,8 +329,14 @@ export default function BasketGameCanvas({
     isCharging: false,
   });
   const [finished, setFinished] = useState<BasketFinishedSummary | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadBasketSoundEnabled());
+  const soundEnabledRef = useRef(soundEnabled);
   const isLegend = difficulty === 'legend' || isBetMatch;
   const isMatchOver = finished !== null || forfeitInfo !== null;
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
 
   useEffect(() => {
     onScoreSnapshotRef.current = onScoreSnapshot;
@@ -309,6 +345,18 @@ export default function BasketGameCanvas({
   useEffect(() => {
     onMatchFinishedRef.current = onMatchFinished;
   }, [onMatchFinished]);
+
+  const handleToggleSound = useCallback(() => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      soundEnabledRef.current = next;
+      saveBasketSoundEnabled(next);
+      if (next) {
+        playSharedTone(520, 0.06, 'triangle', 0.06, true);
+      }
+      return next;
+    });
+  }, []);
 
   const handleRematch = useCallback(() => {
     simRef.current = createInitialSim();
@@ -406,7 +454,7 @@ export default function BasketGameCanvas({
     ) => {
       const id = window.setTimeout(() => {
         pendingTimers.delete(id);
-        if (!cancelled) playBeep(freq, duration, type, gainPeak);
+        if (!cancelled) playBeep(freq, duration, type, gainPeak, soundEnabledRef.current);
       }, delayMs);
       pendingTimers.add(id);
     };
@@ -428,6 +476,7 @@ export default function BasketGameCanvas({
       sim.ended = true;
       sim.pops = [];
       sim.ball.trail = [];
+      sim.flashAlpha = 0;
       const result: BasketMatchResult =
         sim.myScore > sim.botScore
           ? 'win'
@@ -435,13 +484,13 @@ export default function BasketGameCanvas({
           ? 'loss'
           : 'draw';
 
+      // Referee whistle for end of 90s / Sudden Death + gentle result chord
+      playBasketWhistle(soundEnabledRef.current);
       if (result === 'win') {
-        playBeep(523, 0.14, 'triangle', 0.1);
-        scheduleBeep(659, 0.22, 'triangle', 0.1, 130);
+        scheduleBeep(523, 0.14, 'triangle', 0.08, 160);
+        scheduleBeep(659, 0.22, 'triangle', 0.08, 290);
       } else if (result === 'loss') {
-        playBeep(260, 0.22, 'sawtooth', 0.06);
-      } else {
-        playBeep(392, 0.2, 'triangle', 0.08);
+        scheduleBeep(260, 0.2, 'sawtooth', 0.045, 220);
       }
 
       const summary: BasketFinishedSummary = {
@@ -530,7 +579,7 @@ export default function BasketGameCanvas({
       actor.chargePower = 0;
       actor.chargeDir = 1;
       actor.shootAnim = 0.3;
-      playBeep(isPlayer ? 410 : 320, 0.08, 'sine', 0.055);
+      playBeep(isPlayer ? 410 : 320, 0.08, 'sine', 0.05, soundEnabledRef.current);
     };
 
     const collideCircleWithRim = (ball: BallState, rimX: number, rimY: number) => {
@@ -551,7 +600,11 @@ export default function BasketGameCanvas({
           ball.vy = (ball.vy - (1 + restitution) * dot * ny) * 0.9;
           ball.spin = -ball.spin * 0.65 + (ball.vx * 0.015);
           ball.rimTouches += 1;
-          playBeep(195 + Math.random() * 40, 0.06, 'square', 0.035);
+          const nowSim = simRef.current;
+          if (nowSim.elapsed - nowSim.lastRimSoundAt > 0.09) {
+            nowSim.lastRimSoundAt = nowSim.elapsed;
+            playBasketRimClank(soundEnabledRef.current);
+          }
         }
       }
     };
@@ -582,7 +635,11 @@ export default function BasketGameCanvas({
           ball.vx = (ball.vx - (1 + restitution) * dot * nx) * 0.92;
           ball.vy = (ball.vy - (1 + restitution) * dot * ny) * 0.9;
           ball.spin *= -0.7;
-          playBeep(175, 0.055, 'triangle', 0.04);
+          const nowSim = simRef.current;
+          if (nowSim.elapsed - nowSim.lastRimSoundAt > 0.08) {
+            nowSim.lastRimSoundAt = nowSim.elapsed;
+            playBasketBackboardHit(soundEnabledRef.current);
+          }
         }
       }
     };
@@ -592,9 +649,12 @@ export default function BasketGameCanvas({
       if (sim.ended) return;
       sim.elapsed += dt;
 
-      // Update floating popups & net sway
+      // Update floating popups, score flash & net sway
       sim.netSway.left *= Math.pow(0.09, dt);
       sim.netSway.right *= Math.pow(0.09, dt);
+      if (sim.flashAlpha > 0) {
+        sim.flashAlpha = Math.max(0, sim.flashAlpha - dt * 1.15);
+      }
       for (let i = sim.pops.length - 1; i >= 0; i--) {
         sim.pops[i].life -= dt;
         sim.pops[i].y -= 34 * dt;
@@ -610,6 +670,10 @@ export default function BasketGameCanvas({
         sim.ball.y += sim.ball.vy * dt;
         if (sim.ball.y + COURT.ballRadius > COURT.floorY) {
           sim.ball.y = COURT.floorY - COURT.ballRadius;
+          if (Math.abs(sim.ball.vy) > 95 && sim.elapsed - sim.lastDribbleAt > 0.14) {
+            sim.lastDribbleAt = sim.elapsed;
+            playBasketDribble(soundEnabledRef.current);
+          }
           sim.ball.vy = -Math.abs(sim.ball.vy) * 0.45;
           sim.ball.vx *= 0.82;
         }
@@ -619,8 +683,15 @@ export default function BasketGameCanvas({
         return;
       }
 
-      // Countdown clock
+      // Countdown clock + short buzzer tick for last 5 seconds
       sim.timeLeft -= dt;
+      if (sim.timeLeft > 0 && sim.timeLeft <= 5) {
+        const ceilSec = Math.ceil(sim.timeLeft);
+        if (ceilSec < sim.lastBuzzerSec) {
+          sim.lastBuzzerSec = ceilSec;
+          playBasketBuzzerTick(soundEnabledRef.current);
+        }
+      }
       if (sim.timeLeft <= 0) {
         sim.timeLeft = 0;
         if (sim.myScore !== sim.botScore) {
@@ -630,9 +701,10 @@ export default function BasketGameCanvas({
         if (!sim.suddenDeath) {
           sim.suddenDeath = true;
           sim.timeLeft = COURT.suddenDeathSec;
+          sim.lastBuzzerSec = 6;
           addPop(sim, COURT.centerX, 155, 'SUDDEN DEATH!', '#f59e0b');
-          playBeep(587, 0.16, 'triangle', 0.1);
-          scheduleBeep(587, 0.22, 'triangle', 0.1, 160);
+          playBeep(587, 0.16, 'triangle', 0.09, soundEnabledRef.current);
+          scheduleBeep(587, 0.22, 'triangle', 0.09, 160);
         } else {
           finishMatch(sim);
           return;
@@ -664,7 +736,7 @@ export default function BasketGameCanvas({
       if (playerJump && p.grounded) {
         p.vy = COURT.playerJumpVy;
         p.grounded = false;
-        playBeep(175, 0.055, 'sine', 0.032);
+        playBeep(175, 0.055, 'sine', 0.032, soundEnabledRef.current);
       }
 
       // Player Hold-to-Charge Shot OR Steal
@@ -701,7 +773,7 @@ export default function BasketGameCanvas({
             sim.ball.pickupCooldown = 0.24;
             sim.bot.stealCooldown = 0.85;
             addPop(sim, p.x, p.y - 74, 'VÒLÈ!', '#fbbf24');
-            playBeep(490, 0.08, 'triangle', 0.07);
+            playBeep(490, 0.08, 'triangle', 0.07, soundEnabledRef.current);
           }
         }
       }
@@ -766,7 +838,7 @@ export default function BasketGameCanvas({
             sim.ball.pickupCooldown = 0.24;
             p.stealCooldown = 0.7;
             addPop(sim, b.x, b.y - 74, 'BLÒKE!', '#93c5fd');
-            playBeep(260, 0.08, 'triangle', 0.05);
+            playBeep(260, 0.08, 'triangle', 0.05, soundEnabledRef.current);
           }
         } else {
           if (Math.abs(sim.ball.x - b.x) > 12) {
@@ -866,7 +938,7 @@ export default function BasketGameCanvas({
                 'VÒLÈ!',
                 newOwner === 'player' ? '#fbbf24' : '#93c5fd'
               );
-              playBeep(newOwner === 'player' ? 490 : 270, 0.08, 'triangle', 0.07);
+              playBeep(newOwner === 'player' ? 490 : 270, 0.08, 'triangle', 0.07, soundEnabledRef.current);
             } else {
               // Alternate: knock ball loose upward so action keeps flowing
               sim.ball.owner = null;
@@ -881,7 +953,7 @@ export default function BasketGameCanvas({
               holderActor.stealCooldown = 0.75;
               defender.stealCooldown = 0.75;
               addPop(sim, sim.ball.x, sim.ball.y - 16, 'DEGAJE!', '#fde047');
-              playBeep(360, 0.08, 'triangle', 0.06);
+              playBeep(360, 0.08, 'triangle', 0.06, soundEnabledRef.current);
             }
             sim.contactContestToggle = !sim.contactContestToggle;
           }
@@ -926,12 +998,15 @@ export default function BasketGameCanvas({
         ball.trail.push({ x: ball.x, y: ball.y });
         if (ball.trail.length > 14) ball.trail.shift();
 
-        // Floor bounce
+        // Floor bounce with clean dribble SFX
         if (ball.y + COURT.ballRadius > COURT.floorY) {
           ball.y = COURT.floorY - COURT.ballRadius;
           if (Math.abs(ball.vy) > 90) {
             ball.vy = -Math.abs(ball.vy) * 0.72;
-            playBeep(118, 0.045, 'sine', 0.04);
+            if (sim.elapsed - sim.lastDribbleAt > 0.12) {
+              sim.lastDribbleAt = sim.elapsed;
+              playBasketDribble(soundEnabledRef.current);
+            }
           } else {
             ball.vy = 0;
           }
@@ -996,6 +1071,13 @@ export default function BasketGameCanvas({
               sim.twoPointersMade += 1;
             }
             sim.netSway.right = 1.25;
+            if (pts === 3) {
+              sim.flashAlpha = 0.26;
+              sim.flashColor = '#fde047';
+            } else if (swish) {
+              sim.flashAlpha = 0.12;
+              sim.flashColor = '#86efac';
+            }
             addPop(
               sim,
               COURT.rightRimCenterX,
@@ -1003,10 +1085,7 @@ export default function BasketGameCanvas({
               swish ? `SWISH +${pts}!` : `+${pts}!`,
               pts === 3 ? '#fbbf24' : '#ffffff'
             );
-            playBeep(pts === 3 ? 660 : 523, 0.14, 'triangle', 0.1);
-            if (pts === 3 || swish) {
-              scheduleBeep(880, 0.18, 'triangle', 0.09, 90);
-            }
+            playBasketSwish(soundEnabledRef.current, pts === 3, swish, false);
             if (sim.suddenDeath) {
               finishMatch(sim);
               return;
@@ -1021,10 +1100,17 @@ export default function BasketGameCanvas({
           ) {
             ball.scoredForCurrentFlight = true;
             const pts = ball.lastShooter === 'bot' ? ball.shotValue : 2;
+            const swish = ball.rimTouches === 0;
             sim.botScore += pts;
             sim.netSway.left = 1.25;
-            addPop(sim, COURT.leftRimCenterX, COURT.rimY - 24, `+${pts}`, '#93c5fd');
-            playBeep(300, 0.14, 'sawtooth', 0.06);
+            addPop(
+              sim,
+              COURT.leftRimCenterX,
+              COURT.rimY - 24,
+              swish ? `SWISH +${pts}` : `+${pts}`,
+              '#93c5fd'
+            );
+            playBasketSwish(soundEnabledRef.current, pts === 3, swish, true);
             if (sim.suddenDeath) {
               finishMatch(sim);
               return;
@@ -1045,7 +1131,7 @@ export default function BasketGameCanvas({
             ball.vy = -120;
             ball.lastShooter = 'bot';
             addPop(sim, b.x, b.y - 74, 'BLÒKE!', '#93c5fd');
-            playBeep(240, 0.08, 'square', 0.05);
+            playBeep(240, 0.08, 'square', 0.045, soundEnabledRef.current);
           } else if (
             ball.lastShooter === 'bot' &&
             !p.grounded &&
@@ -1055,7 +1141,7 @@ export default function BasketGameCanvas({
             ball.vy = -120;
             ball.lastShooter = 'player';
             addPop(sim, p.x, p.y - 74, 'BLÒKE!', '#fbbf24');
-            playBeep(460, 0.08, 'triangle', 0.07);
+            playBeep(460, 0.08, 'triangle', 0.065, soundEnabledRef.current);
           }
         }
 
@@ -1076,46 +1162,7 @@ export default function BasketGameCanvas({
       }
     };
 
-    const drawCloud = (cx: number, cy: number, scale: number) => {
-      ctx.save();
-      ctx.fillStyle = 'rgba(255, 250, 240, 0.72)';
-      ctx.beginPath();
-      ctx.arc(cx, cy, 16 * scale, 0, Math.PI * 2);
-      ctx.arc(cx + 15 * scale, cy - 6 * scale, 20 * scale, 0, Math.PI * 2);
-      ctx.arc(cx + 34 * scale, cy - 2 * scale, 15 * scale, 0, Math.PI * 2);
-      ctx.arc(cx + 20 * scale, cy + 4 * scale, 14 * scale, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    };
 
-    const drawPalmTree = (tx: number, baseY: number, height: number, lean: number) => {
-      ctx.save();
-      const topX = tx + lean;
-      const topY = baseY - height;
-      ctx.strokeStyle = 'rgba(67, 41, 31, 0.45)';
-      ctx.lineWidth = 6;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(tx, baseY);
-      ctx.quadraticCurveTo(tx + lean * 0.3, baseY - height * 0.55, topX, topY);
-      ctx.stroke();
-
-      ctx.strokeStyle = 'rgba(22, 101, 52, 0.45)';
-      ctx.lineWidth = 4;
-      const angles = [-2.6, -2.0, -1.2, -0.5, 0.25, 0.9];
-      for (const a of angles) {
-        ctx.beginPath();
-        ctx.moveTo(topX, topY);
-        ctx.quadraticCurveTo(
-          topX + Math.cos(a) * 18,
-          topY + Math.sin(a) * 12 - 6,
-          topX + Math.cos(a) * 32,
-          topY + Math.sin(a) * 20 + 8
-        );
-        ctx.stroke();
-      }
-      ctx.restore();
-    };
 
     const drawCartoonActor = (
       actor: Actor,
@@ -1374,167 +1421,19 @@ export default function BasketGameCanvas({
     };
 
     const drawHoop = (side: 'left' | 'right', sway: number) => {
-      const isLeft = side === 'left';
-      const bbX = isLeft ? COURT.leftBackboardX : COURT.rightBackboardX;
-      const rimInner = isLeft ? COURT.leftRimInnerX : COURT.rightRimInnerX;
-      const rimOuter = isLeft ? COURT.leftRimOuterX : COURT.rightRimOuterX;
-      const minRim = Math.min(rimInner, rimOuter);
-      const maxRim = Math.max(rimInner, rimOuter);
-      const rimColor = isLeft ? '#3b82f6' : '#ef4444';
-
-      ctx.save();
-      // Sturdy streetball stanchion pole + safety padding
-      const poleX = isLeft ? 8 : COURT.width - 18;
-      ctx.fillStyle = '#334155';
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2;
-      ctx.fillRect(poleX, COURT.backboardTopY + 12, 10, COURT.floorY - (COURT.backboardTopY + 12));
-      ctx.strokeRect(poleX, COURT.backboardTopY + 12, 10, COURT.floorY - (COURT.backboardTopY + 12));
-
-      // Lower pole safety pad
-      ctx.fillStyle = isLeft ? '#1d4ed8' : '#ea580c';
-      ctx.beginPath();
-      ctx.roundRect(poleX - 2, COURT.floorY - 92, 14, 92, 3);
-      ctx.fill();
-      ctx.stroke();
-
-      // Steel support arm connecting pole to backboard
-      ctx.fillStyle = '#475569';
-      ctx.fillRect(
-        isLeft ? 16 : COURT.rightBackboardX,
-        COURT.rimY - 12,
-        isLeft ? COURT.leftBackboardX - 16 + 2 : COURT.width - 18 - COURT.rightBackboardX + 2,
-        8
-      );
-
-      // White cartoon backboard with dark crisp outline + red/orange shooter's square
-      const boardLeft = isLeft ? bbX : bbX - COURT.backboardWidth;
-      ctx.fillStyle = '#f8fafc';
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.roundRect(
-        boardLeft,
-        COURT.backboardTopY,
-        COURT.backboardWidth,
-        COURT.backboardBottomY - COURT.backboardTopY,
-        3
-      );
-      ctx.fill();
-      ctx.stroke();
-
-      // Shooter's inner square accent stripe
-      ctx.fillStyle = rimColor;
-      ctx.fillRect(
-        isLeft ? boardLeft + 3 : boardLeft + 1,
-        COURT.rimY - 26,
-        4,
-        24
-      );
-
-      // Diamond mesh net with smooth sway physics
-      const swayX = sway * (isLeft ? 9 : -9);
-      const netBottomY = COURT.rimY + 34;
-      const w = maxRim - minRim;
-      const cols = 4;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
-      ctx.lineWidth = 2;
-      for (let i = 0; i <= cols; i++) {
-        const t = i / cols;
-        const tx = minRim + 3 + t * (w - 6);
-        const bx = minRim + 10 + t * (w - 20) + swayX;
-        ctx.beginPath();
-        ctx.moveTo(tx, COURT.rimY + 2);
-        ctx.lineTo(bx, netBottomY);
-        ctx.stroke();
-      }
-      // Cross diamonds
-      for (let r = 1; r <= 2; r++) {
-        const frac = r / 3;
-        const ly = COURT.rimY + 2 + frac * 32;
-        const leftX = minRim + 3 + frac * 7 + swayX * frac;
-        const rightX = maxRim - 3 - frac * 7 + swayX * frac;
-        ctx.beginPath();
-        ctx.moveTo(leftX, ly);
-        ctx.lineTo(rightX, ly);
-        ctx.stroke();
-      }
-
-      // Metallic rim bar (twin-tone with crisp dark outline)
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 8.5;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(minRim, COURT.rimY);
-      ctx.lineTo(maxRim, COURT.rimY);
-      ctx.stroke();
-
-      ctx.strokeStyle = rimColor;
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.moveTo(minRim, COURT.rimY);
-      ctx.lineTo(maxRim, COURT.rimY);
-      ctx.stroke();
-
-      // Highlight sheen on rim
-      ctx.strokeStyle = isLeft ? '#93c5fd' : '#fde047';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(minRim + 4, COURT.rimY - 1.5);
-      ctx.lineTo(maxRim - 4, COURT.rimY - 1.5);
-      ctx.stroke();
-
-      // Outer rim bolt circle
-      ctx.fillStyle = rimColor;
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.arc(rimOuter, COURT.rimY, COURT.rimRadius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.restore();
+      drawBasketHoopDetailed(ctx, side, sway);
     };
 
     const drawBall = (ball: BallState) => {
-      // Dotted parabolic trail behind flying ball
-      for (let i = 0; i < ball.trail.length; i++) {
-        const pt = ball.trail[i];
-        const ratio = (i + 1) / (ball.trail.length + 1);
-        ctx.fillStyle = `rgba(255, 255, 255, ${ratio * 0.55})`;
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 1.5 + ratio * 3.2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      ctx.save();
-      ctx.translate(ball.x, ball.y);
-      ctx.rotate(ball.spin);
-
-      // Vibrant orange basketball with crisp ink outline
-      const grad = ctx.createRadialGradient(-4, -4, 1.5, 0, 0, COURT.ballRadius);
-      grad.addColorStop(0, '#fed7aa');
-      grad.addColorStop(0.5, '#f97316');
-      grad.addColorStop(1, '#c2410c');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(0, 0, COURT.ballRadius, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = '#271409';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(-COURT.ballRadius, 0);
-      ctx.lineTo(COURT.ballRadius, 0);
-      ctx.moveTo(0, -COURT.ballRadius);
-      ctx.lineTo(0, COURT.ballRadius);
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(0, 0, COURT.ballRadius, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.restore();
+      drawBasketBallDetailed(
+        ctx,
+        ball.x,
+        ball.y,
+        ball.spin,
+        ball.trail,
+        ball.shotValue,
+        ball.owner === null
+      );
     };
 
     const drawShotChargeOverlay = (sim: GameSim) => {
@@ -1623,146 +1522,30 @@ export default function BasketGameCanvas({
     const render = () => {
       const sim = simRef.current;
 
-      // Bright daylight / golden-hour outdoor streetball sky
-      const skyGrad = ctx.createLinearGradient(0, 0, 0, COURT.floorY);
-      skyGrad.addColorStop(0, '#0ea5e9');
-      skyGrad.addColorStop(0.55, '#7dd3fc');
-      skyGrad.addColorStop(0.84, '#fed7aa');
-      skyGrad.addColorStop(1, '#fdba74');
-      ctx.fillStyle = skyGrad;
-      ctx.fillRect(0, 0, COURT.width, COURT.floorY);
-
-      // Warm sun disc with soft glow
-      const sunGrad = ctx.createRadialGradient(315, 92, 10, 315, 92, 74);
-      sunGrad.addColorStop(0, 'rgba(255, 251, 235, 0.95)');
-      sunGrad.addColorStop(0.45, 'rgba(253, 224, 71, 0.45)');
-      sunGrad.addColorStop(1, 'rgba(253, 224, 71, 0)');
-      ctx.fillStyle = sunGrad;
-      ctx.fillRect(230, 10, 175, 170);
-
-      // Fluffy cartoon clouds
-      drawCloud(72, 82, 0.9);
-      drawCloud(192, 118, 0.72);
-      drawCloud(320, 152, 0.65);
-
-      // Distant city silhouette skyline
-      ctx.fillStyle = 'rgba(51, 65, 85, 0.24)';
-      const buildings = [
-        [20, 355, 42, 117],
-        [66, 330, 36, 142],
-        [106, 368, 48, 104],
-        [162, 344, 42, 128],
-        [218, 322, 52, 150],
-        [274, 354, 44, 118],
-        [324, 336, 38, 136],
-        [366, 362, 42, 110],
-      ];
-      for (const [bx, by, bw, bh] of buildings) {
-        ctx.fillRect(bx, by, bw, bh);
-      }
-
-      // Stylized palm trees flanking the streetball park
-      drawPalmTree(44, COURT.floorY - 38, 118, 16);
-      drawPalmTree(380, COURT.floorY - 38, 126, -18);
-
-      // Low background park fence / chain-link court wall
-      const fenceTop = COURT.floorY - 62;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.12)';
-      ctx.fillRect(0, fenceTop, COURT.width, 62);
-      ctx.strokeStyle = 'rgba(30, 41, 59, 0.22)';
-      ctx.lineWidth = 1;
-      for (let x = 0; x < COURT.width; x += 14) {
-        ctx.beginPath();
-        ctx.moveTo(x, fenceTop);
-        ctx.lineTo(x + 14, COURT.floorY);
-        ctx.moveTo(x + 14, fenceTop);
-        ctx.lineTo(x, COURT.floorY);
-        ctx.stroke();
-      }
-      ctx.strokeStyle = '#334155';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(0, fenceTop);
-      ctx.lineTo(COURT.width, fenceTop);
-      ctx.stroke();
-
-      // Streetball painted asphalt/hardwood court deck
-      const floorGrad = ctx.createLinearGradient(0, COURT.floorY, 0, COURT.height);
-      floorGrad.addColorStop(0, '#c27a3a');
-      floorGrad.addColorStop(0.35, '#a85f25');
-      floorGrad.addColorStop(1, '#6f3812');
-      ctx.fillStyle = floorGrad;
-      ctx.fillRect(0, COURT.floorY, COURT.width, COURT.height - COURT.floorY);
-
-      // Subtle painted key lanes on left & right
-      ctx.fillStyle = 'rgba(37, 99, 235, 0.35)';
-      ctx.fillRect(COURT.leftWallX, COURT.floorY, 82, COURT.height - COURT.floorY);
-      ctx.fillStyle = 'rgba(234, 88, 12, 0.38)';
-      ctx.fillRect(COURT.rightWallX - 82, COURT.floorY, 82, COURT.height - COURT.floorY);
-
-      // Crisp wood grain stripes
-      ctx.strokeStyle = 'rgba(0,0,0,0.12)';
-      ctx.lineWidth = 1;
-      for (let y = COURT.floorY + 12; y < COURT.height; y += 13) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(COURT.width, y);
-        ctx.stroke();
-      }
-
-      // Crisp white court boundary & midcourt line
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(COURT.leftWallX, COURT.floorY + 1);
-      ctx.lineTo(COURT.rightWallX, COURT.floorY + 1);
-      ctx.stroke();
-
-      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(COURT.centerX, COURT.floorY);
-      ctx.lineTo(COURT.centerX, COURT.height);
-      ctx.stroke();
-
-      // Clear painted 3-point line & zone cue for Player
-      ctx.strokeStyle = '#fde047';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(COURT.playerThreePtMaxX, COURT.floorY);
-      ctx.lineTo(COURT.playerThreePtMaxX, COURT.floorY + 38);
-      ctx.stroke();
-
-      ctx.fillStyle = '#fef08a';
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2.8;
-      ctx.font = '900 11px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.strokeText('3 PTS ←', COURT.playerThreePtMaxX - 32, COURT.floorY + 26);
-      ctx.fillText('3 PTS ←', COURT.playerThreePtMaxX - 32, COURT.floorY + 26);
-
-      // Highlight 3-pt floor edge when player is behind the line with ball
-      if (sim.ball.owner === 'player' && sim.player.x <= COURT.playerThreePtMaxX) {
-        ctx.fillStyle = 'rgba(253, 224, 71, 0.36)';
-        ctx.fillRect(
-          COURT.leftWallX,
-          COURT.floorY,
-          COURT.playerThreePtMaxX - COURT.leftWallX,
-          9
-        );
-      }
+      drawBasketCourtBackdrop(ctx, {
+        highlightLeftThree:
+          sim.ball.owner === 'player' && sim.player.x <= COURT.playerThreePtMaxX,
+        showLeftThreeLine: true,
+        showRightThreeLine: false,
+        leftKeyTint: 'rgba(37, 99, 235, 0.34)',
+        rightKeyTint: 'rgba(234, 88, 12, 0.38)',
+        elapsed: sim.elapsed,
+      });
 
       // Target labels above hoops
       ctx.font = '900 11px sans-serif';
       ctx.textAlign = 'center';
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.8)';
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
       ctx.lineWidth = 3;
       ctx.strokeText('OU ↓', COURT.rightRimCenterX, COURT.backboardTopY - 12);
       ctx.fillStyle = '#fde047';
       ctx.fillText('OU ↓', COURT.rightRimCenterX, COURT.backboardTopY - 12);
-      ctx.strokeText('BOT ↓', COURT.leftRimCenterX, COURT.backboardTopY - 12);
-      ctx.fillStyle = '#e0f2fe';
-      ctx.fillText('BOT ↓', COURT.leftRimCenterX, COURT.backboardTopY - 12);
+      ctx.strokeText(isLegend ? 'LEJAND ↓' : 'BOT ↓', COURT.leftRimCenterX, COURT.backboardTopY - 12);
+      ctx.fillStyle = isLegend ? '#fbbf24' : '#e0f2fe';
+      ctx.fillText(isLegend ? 'LEJAND ↓' : 'BOT ↓', COURT.leftRimCenterX, COURT.backboardTopY - 12);
+
+      // Dynamic ball ground shadow
+      drawBasketBallShadow(ctx, sim.ball.x, sim.ball.y);
 
       // Cartoon Players
       drawCartoonActor(sim.player, true, sim.ball.owner === 'player');
@@ -1772,13 +1555,16 @@ export default function BasketGameCanvas({
       drawShotChargeOverlay(sim);
       drawBall(sim.ball);
 
-      // Hoops & swaying diamond nets
+      // Hoops & reactive woven nets
       drawHoop('left', sim.netSway.left);
       drawHoop('right', sim.netSway.right);
 
+      // Lightweight soft flash overlay on 3-pointers & swishes
+      drawBasketScoreFlash(ctx, sim.flashAlpha, sim.flashColor);
+
       // Sudden Death top callout
       if (sim.suddenDeath) {
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
         ctx.beginPath();
         ctx.roundRect(COURT.centerX - 148, 16, 296, 26, 8);
         ctx.fill();
@@ -1788,20 +1574,8 @@ export default function BasketGameCanvas({
         ctx.fillText('SUDDEN DEATH · PWOCHEN PANYEN AN GENYEN', COURT.centerX, 33);
       }
 
-      // Floating comic pop texts (+2, +3, SWISH, PÈFÈ, TWÒ FÈB, TWÒ FÒ, VÒLÈ, BLÒKE)
-      for (const pop of sim.pops) {
-        const alpha = Math.max(0, pop.life / pop.maxLife);
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        ctx.font = '900 20px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = 4.5;
-        ctx.strokeText(pop.text, pop.x, pop.y);
-        ctx.fillStyle = pop.color;
-        ctx.fillText(pop.text, pop.x, pop.y);
-        ctx.restore();
-      }
+      // Floating comic badges (+2, +3, SWISH, PÈFÈ, TWÒ FÈB, TWÒ FÒ, VÒLÈ, BLÒKE)
+      drawBasketPopBadges(ctx, sim.pops);
     };
 
     const tick = (ts: number) => {
@@ -1842,8 +1616,9 @@ export default function BasketGameCanvas({
       pendingTimers.clear();
       simRef.current.pops = [];
       simRef.current.ball.trail = [];
+      simRef.current.flashAlpha = 0;
     };
-  }, [difficulty, isActiveTab, isMatchOver, matchSeed]);
+  }, [difficulty, isActiveTab, isMatchOver, isLegend, matchSeed]);
 
   const setDirInput = (dir: 'left' | 'right', active: boolean) => {
     inputsRef.current[dir] = active;
@@ -1943,18 +1718,32 @@ export default function BasketGameCanvas({
             </div>
           </div>
 
-          {!isBetMatch ? (
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={handleRematch}
-              aria-label="Rekòmanse match la"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#0b0b0d] text-[#a1a1aa] hover:text-orange-400 hover:bg-white/10 transition"
+              onClick={handleToggleSound}
+              aria-label={soundEnabled ? 'Koupe son Basket la' : 'Limen son Basket la'}
+              title={soundEnabled ? 'Son ON' : 'Son OFF'}
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition ${
+                soundEnabled
+                  ? 'border-orange-500/35 bg-orange-500/10 text-orange-300 hover:bg-orange-500/20'
+                  : 'border-white/10 bg-[#0b0b0d] text-[#71717a] hover:text-white hover:bg-white/10'
+              }`}
             >
-              <RotateCcw className="h-4 w-4" />
+              {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
             </button>
-          ) : (
-            <div className="w-10 shrink-0" aria-hidden="true" />
-          )}
+
+            {!isBetMatch && (
+              <button
+                type="button"
+                onClick={handleRematch}
+                aria-label="Rekòmanse match la"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#0b0b0d] text-[#a1a1aa] hover:text-orange-400 hover:bg-white/10 transition"
+              >
+                <RotateCcw className="h-4 w-4" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
