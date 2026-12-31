@@ -491,6 +491,7 @@ export default function BasketWorkspace({
           onlineSettledRef.current = false;
           setOnlineForfeitReason(null);
           setOnlineSettleError('');
+          setActiveOnlineRoom(updated);
           setView('online_playing');
         }
       } else if (

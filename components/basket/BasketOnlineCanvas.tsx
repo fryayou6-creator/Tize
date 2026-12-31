@@ -42,7 +42,6 @@ import {
   playSharedTone,
   saveBasketSoundEnabled,
 } from '@/lib/sound';
-import { fetchBasketRoomById } from '@/lib/basket-service';
 import { supabase } from '@/lib/supabase';
 import { formatHTG } from '@/lib/types';
 
@@ -285,32 +284,15 @@ export default function BasketOnlineCanvas({
   const myRole: 'host' | 'guest' = isHost ? 'host' : 'guest';
   const oppRole: 'host' | 'guest' = isHost ? 'guest' : 'host';
   const roomId = room.id;
-
-  // Authoritative hydrated room snapshot fetched directly via SELECT before rAF begins
-  const [hydratedRoom, setHydratedRoom] = useState<BasketRoom>(room);
-  const [isRoomHydrated, setIsRoomHydrated] = useState<boolean>(
-    Boolean(room.started_at) && room.status === 'playing'
-  );
-  const [channelState, setChannelState] = useState<{
-    roomId: string;
-    label: 'WAIT' | 'SUB' | 'ERR';
-  }>({ roomId, label: 'WAIT' });
-
-  const isParentTerminal =
-    room.status === 'finished' || room.status === 'forfeited' || room.status === 'draw';
-  const effectiveRoom = isParentTerminal
-    ? room
-    : hydratedRoom.id === room.id
-      ? hydratedRoom
-      : room;
+  const matchSeed = deriveBasketMatchSeed(room.id, room.started_at);
   const opponentName = isHost
-    ? effectiveRoom.guest_username || room.guest_username || 'Advèsè'
-    : effectiveRoom.host_username || room.host_username || 'Advèsè';
+    ? room.guest_username || 'Advèsè'
+    : room.host_username || 'Advèsè';
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const simRef = useRef<OnlineSim>(createInitialOnlineSim());
-  const roomRef = useRef<BasketRoom>(effectiveRoom);
-  const matchSeedRef = useRef<number>(deriveBasketMatchSeed(room.id, room.started_at));
+  const roomRef = useRef<BasketRoom>(room);
+  const matchSeedRef = useRef<number>(matchSeed);
   const localInputRef = useRef<PlayerInputState>({
     left: false,
     right: false,
@@ -368,26 +350,14 @@ export default function BasketOnlineCanvas({
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => loadBasketSoundEnabled());
   const soundEnabledRef = useRef(soundEnabled);
 
-  const mergedStatus =
-    room.status === 'finished' || room.status === 'forfeited' || room.status === 'draw'
-      ? room.status
-      : effectiveRoom.status;
   const isRoomClosed =
-    mergedStatus === 'finished' || mergedStatus === 'forfeited' || mergedStatus === 'draw';
+    room.status === 'finished' || room.status === 'forfeited' || room.status === 'draw';
   const isMatchOver = isRoomClosed || forfeitReason !== null;
 
-  const channelStateLabel: 'WAIT' | 'SUB' | 'ERR' =
-    isActiveTab && !isMatchOver && channelState.roomId === roomId
-      ? channelState.label
-      : 'WAIT';
-
-  // Keep refs fresh from parent updates WITHOUT triggering Realtime or rAF teardowns
   useEffect(() => {
-    roomRef.current = effectiveRoom;
-    if (effectiveRoom.started_at) {
-      matchSeedRef.current = deriveBasketMatchSeed(effectiveRoom.id, effectiveRoom.started_at);
-    }
-  }, [effectiveRoom]);
+    roomRef.current = room;
+    matchSeedRef.current = matchSeed;
+  }, [room, matchSeed]);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -447,70 +417,7 @@ export default function BasketOnlineCanvas({
     sendGuestInputRef.current(overrides);
   };
 
-  // Direct authoritative SELECT hydration BEFORE starting requestAnimationFrame.
-  // If started_at is not yet populated on the DB row, retry briefly instead of crashing or desyncing.
-  useEffect(() => {
-    if (!isActiveTab || isMatchOver) return;
-    let active = true;
-    let retryTimer: number | null = null;
-    let attempts = 0;
-
-    const hydrate = async () => {
-      attempts += 1;
-      const fresh = await fetchBasketRoomById(roomId);
-      if (!active) return;
-
-      if (fresh) {
-        roomRef.current = fresh;
-        matchSeedRef.current = deriveBasketMatchSeed(fresh.id, fresh.started_at);
-        setHydratedRoom(fresh);
-
-        // Seed authoritative initial scores from DB before the animation loop ticks
-        if (!guestHasSyncedRef.current || isHost) {
-          if (simRef.current.elapsed === 0) {
-            simRef.current.hostScore = fresh.host_score;
-            simRef.current.guestScore = fresh.guest_score;
-          }
-        }
-
-        if (
-          fresh.status === 'finished' ||
-          fresh.status === 'forfeited' ||
-          fresh.status === 'draw'
-        ) {
-          setIsRoomHydrated(true);
-          onRequestRoomSyncRef.current?.();
-          return;
-        }
-
-        if (fresh.status === 'playing' && fresh.started_at) {
-          setIsRoomHydrated(true);
-          onRequestRoomSyncRef.current?.();
-          return;
-        }
-      }
-
-      // If started_at or playing status isn't visible yet, retry cleanly (max ~3.2s)
-      if (attempts < 8) {
-        retryTimer = window.setTimeout(() => {
-          if (active) void hydrate();
-        }, 400);
-      } else {
-        setIsRoomHydrated(true);
-        onRequestRoomSyncRef.current?.();
-      }
-    };
-
-    void hydrate();
-
-    return () => {
-      active = false;
-      if (retryTimer !== null) window.clearTimeout(retryTimer);
-    };
-  }, [isActiveTab, isHost, isMatchOver, roomId]);
-
   // Realtime Broadcast channel strictly scoped to this Basket room ID
-  // Isolated deps: ONLY primitive identity/lifecycle flags (NEVER room object or matchState).
   useEffect(() => {
     if (!isActiveTab || !supabase || isMatchOver) return;
     const client = supabase;
@@ -522,7 +429,7 @@ export default function BasketOnlineCanvas({
     hostLastReleaseSeqRef.current = 0;
     hostLastTapSeqRef.current = 0;
     guestLastStateSeqRef.current = 0;
-    guestHasSyncedRef.current = isHost;
+    guestHasSyncedRef.current = false;
     guestLastPacketAtRef.current = 0;
 
     const channel = client.channel(`basket-match-${roomId}`, {
@@ -601,19 +508,22 @@ export default function BasketOnlineCanvas({
       channel.on('broadcast', { event: 'basket:state' }, ({ payload }) => {
         if (cancelled || !payload || typeof payload !== 'object') return;
         const pkt = payload as BasketOnlineStatePacket;
-        // Ignore stale out-of-order snapshots (allow seq 0/unsequenced gracefully)
+        const now = performance.now();
+        const isStaleGap =
+          guestLastPacketAtRef.current === 0 || now - guestLastPacketAtRef.current > 2500;
+        // Accept packet if seq advanced OR after >2.5s silence (handles reconnects that reset seq to 1)
         if (typeof pkt.seq === 'number' && pkt.seq > 0) {
-          if (pkt.seq <= guestLastStateSeqRef.current) return;
+          if (pkt.seq <= guestLastStateSeqRef.current && !isStaleGap) return;
           guestLastStateSeqRef.current = pkt.seq;
         }
         guestHasSyncedRef.current = true;
-        guestLastPacketAtRef.current = performance.now();
-        if (typeof pkt.seed === 'number' && pkt.seed > 0) {
+        guestLastPacketAtRef.current = now;
+        if (typeof pkt.seed === 'number' && Number.isFinite(pkt.seed) && pkt.seed > 0) {
           matchSeedRef.current = pkt.seed;
         }
         const sim = simRef.current;
 
-        if (Array.isArray(pkt.h) && pkt.h.length >= 9) {
+        if (Array.isArray(pkt.h) && pkt.h.length >= 9 && pkt.h.every((v) => typeof v === 'number' && Number.isFinite(v))) {
           sim.host.x = pkt.h[0];
           sim.host.y = pkt.h[1];
           sim.host.vx = pkt.h[2];
@@ -624,7 +534,7 @@ export default function BasketOnlineCanvas({
           sim.host.chargePower = pkt.h[7];
           sim.host.vy = pkt.h[8];
         }
-        if (Array.isArray(pkt.g) && pkt.g.length >= 9) {
+        if (Array.isArray(pkt.g) && pkt.g.length >= 9 && pkt.g.every((v) => typeof v === 'number' && Number.isFinite(v))) {
           sim.guest.x = pkt.g[0];
           sim.guest.y = pkt.g[1];
           sim.guest.vx = pkt.g[2];
@@ -635,7 +545,7 @@ export default function BasketOnlineCanvas({
           sim.guest.chargePower = pkt.g[7];
           sim.guest.vy = pkt.g[8];
         }
-        if (Array.isArray(pkt.b) && pkt.b.length >= 7) {
+        if (Array.isArray(pkt.b) && pkt.b.length >= 7 && pkt.b.every((v) => typeof v === 'number' && Number.isFinite(v))) {
           sim.ball.prevY = sim.ball.y;
           sim.ball.x = pkt.b[0];
           sim.ball.y = pkt.b[1];
@@ -652,16 +562,16 @@ export default function BasketOnlineCanvas({
           }
         }
         const wasEnded = sim.ended;
-        sim.hostScore = pkt.hs;
-        sim.guestScore = pkt.gs;
-        sim.timeLeft = pkt.tl;
-        sim.suddenDeath = pkt.sd === 1;
-        sim.ended = pkt.en === 1;
-        sim.netSway.left = pkt.nl;
-        sim.netSway.right = pkt.nr;
-        sim.elapsed = pkt.el;
+        if (typeof pkt.hs === 'number' && Number.isFinite(pkt.hs)) sim.hostScore = pkt.hs;
+        if (typeof pkt.gs === 'number' && Number.isFinite(pkt.gs)) sim.guestScore = pkt.gs;
+        if (typeof pkt.tl === 'number' && Number.isFinite(pkt.tl)) sim.timeLeft = pkt.tl;
+        if (typeof pkt.sd === 'number') sim.suddenDeath = pkt.sd === 1;
+        if (typeof pkt.en === 'number') sim.ended = pkt.en === 1;
+        if (typeof pkt.nl === 'number' && Number.isFinite(pkt.nl)) sim.netSway.left = pkt.nl;
+        if (typeof pkt.nr === 'number' && Number.isFinite(pkt.nr)) sim.netSway.right = pkt.nr;
+        if (typeof pkt.el === 'number' && Number.isFinite(pkt.el)) sim.elapsed = pkt.el;
 
-        if (pkt.tl > 0 && pkt.tl <= 5) {
+        if (typeof pkt.tl === 'number' && Number.isFinite(pkt.tl) && pkt.tl > 0 && pkt.tl <= 5) {
           const ceilSec = Math.ceil(pkt.tl);
           if (ceilSec < sim.lastBuzzerSec) {
             sim.lastBuzzerSec = ceilSec;
@@ -725,6 +635,8 @@ export default function BasketOnlineCanvas({
 
     // Retry initial sync request for Guest until first state snapshot arrives
     let syncRetryId: number | null = null;
+    let guestSync1500Id: number | null = null;
+    let hostSecondEmitId: number | null = null;
     // Heartbeat held directional/shoot state on Guest so packet drops never freeze or stick inputs
     let inputHeartbeatId: number | null = null;
 
@@ -732,9 +644,13 @@ export default function BasketOnlineCanvas({
       if (cancelled) return;
       if (status === 'SUBSCRIBED') {
         channelSubscribedRef.current = true;
-        setChannelState({ roomId, label: 'SUB' });
         if (isHost) {
           forceStateEmitRef.current?.();
+          if (hostSecondEmitId !== null) window.clearTimeout(hostSecondEmitId);
+          hostSecondEmitId = window.setTimeout(() => {
+            hostSecondEmitId = null;
+            if (!cancelled) forceStateEmitRef.current?.();
+          }, 150);
         } else {
           sendSyncRequest();
           if (pendingInputPacketRef.current) {
@@ -746,6 +662,13 @@ export default function BasketOnlineCanvas({
               payload: buffered,
             });
           }
+          if (guestSync1500Id !== null) window.clearTimeout(guestSync1500Id);
+          guestSync1500Id = window.setTimeout(() => {
+            guestSync1500Id = null;
+            if (!cancelled && !guestHasSyncedRef.current) {
+              sendSyncRequest();
+            }
+          }, 1500);
           if (syncRetryId === null) {
             syncRetryId = window.setInterval(() => {
               if (cancelled || guestHasSyncedRef.current) {
@@ -759,12 +682,8 @@ export default function BasketOnlineCanvas({
             }, 700);
           }
         }
-      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-        channelSubscribedRef.current = false;
-        setChannelState({ roomId, label: 'ERR' });
       } else {
         channelSubscribedRef.current = false;
-        setChannelState({ roomId, label: 'WAIT' });
       }
     });
 
@@ -783,6 +702,8 @@ export default function BasketOnlineCanvas({
       channelSubscribedRef.current = false;
       pendingInputPacketRef.current = null;
       if (syncRetryId !== null) window.clearInterval(syncRetryId);
+      if (guestSync1500Id !== null) window.clearTimeout(guestSync1500Id);
+      if (hostSecondEmitId !== null) window.clearTimeout(hostSecondEmitId);
       if (inputHeartbeatId !== null) window.clearInterval(inputHeartbeatId);
       for (const tid of endRetryTimersRef.current) {
         window.clearTimeout(tid);
@@ -863,10 +784,9 @@ export default function BasketOnlineCanvas({
     };
   }, [isActiveTab, isHost, isMatchOver]);
 
-  // Main Canvas 2D loop — starts ONLY after direct SELECT hydration completes.
-  // Isolated deps: NEVER includes room object, scores, started_at, or matchSeed so loop never resets mid-match.
+  // Main Canvas 2D loop
   useEffect(() => {
-    if (!isActiveTab || isMatchOver || !isRoomHydrated) return;
+    if (!isActiveTab || isMatchOver) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -1459,29 +1379,36 @@ export default function BasketOnlineCanvas({
 
     const stepGuestVisuals = (dt: number) => {
       const sim = simRef.current;
+      if (!sim || !sim.host || !sim.guest || !sim.ball) return;
+      const safeDt = Number.isFinite(dt) ? dt : 0;
       const packetAgeMs =
         guestLastPacketAtRef.current > 0 ? performance.now() - guestLastPacketAtRef.current : 999;
       if (guestHasSyncedRef.current && !sim.ended) {
-        sim.elapsed += dt;
-        sim.netSway.left *= Math.pow(0.09, dt);
-        sim.netSway.right *= Math.pow(0.09, dt);
+        sim.elapsed = (Number.isFinite(sim.elapsed) ? sim.elapsed : 0) + safeDt;
+        const currentTimeLeft = Number.isFinite(sim.timeLeft) ? sim.timeLeft : COURT.matchDurationSec;
+        sim.timeLeft = Math.max(0, currentTimeLeft - safeDt);
+        const swayDecay = Math.pow(0.09, safeDt);
+        sim.netSway.left = (Number.isFinite(sim.netSway.left) ? sim.netSway.left : 0) * swayDecay;
+        sim.netSway.right = (Number.isFinite(sim.netSway.right) ? sim.netSway.right : 0) * swayDecay;
 
-        // Only predict briefly (< 85ms since last Host packet) so Guest never drifts off if packets pause
-        if (packetAgeMs < 85) {
-          sim.timeLeft = Math.max(0, sim.timeLeft - dt);
+        if (packetAgeMs < 140) {
           for (const actor of [sim.host, sim.guest]) {
-            actor.shootAnim = Math.max(0, actor.shootAnim - dt);
+            if (!actor || !Number.isFinite(actor.x) || !Number.isFinite(actor.y)) continue;
+            const actorVx = Number.isFinite(actor.vx) ? actor.vx : 0;
+            const actorVy = Number.isFinite(actor.vy) ? actor.vy : 0;
+            actor.shootAnim = Math.max(0, (Number.isFinite(actor.shootAnim) ? actor.shootAnim : 0) - safeDt);
             if (actor.charging) {
-              actor.chargePower = Math.min(1, Math.max(0.1, actor.chargePower + actor.chargeDir * dt * 1.18));
+              const pwr = Number.isFinite(actor.chargePower) ? actor.chargePower : 0.1;
+              actor.chargePower = Math.min(1, Math.max(0.1, pwr + actor.chargeDir * safeDt * 1.18));
               if (actor.chargePower >= 1) actor.chargeDir = -1;
               else if (actor.chargePower <= 0.1) actor.chargeDir = 1;
             }
             const minX = COURT.leftWallX + COURT.playerRadius + 14;
             const maxX = COURT.rightWallX - COURT.playerRadius - 14;
-            actor.x = Math.max(minX, Math.min(maxX, actor.x + actor.vx * dt));
+            actor.x = Math.max(minX, Math.min(maxX, actor.x + actorVx * safeDt * 0.65));
             if (!actor.grounded) {
-              actor.vy += COURT.gravityPlayer * dt;
-              actor.y = Math.min(COURT.floorY, actor.y + actor.vy * dt);
+              actor.vy = actorVy + COURT.gravityPlayer * safeDt;
+              actor.y = Math.min(COURT.floorY, actor.y + actor.vy * safeDt * 0.65);
               if (actor.y >= COURT.floorY) {
                 actor.y = COURT.floorY;
                 actor.vy = 0;
@@ -1489,18 +1416,24 @@ export default function BasketOnlineCanvas({
               }
             }
           }
-          if (sim.ball.owner === null) {
+          if (
+            sim.ball.owner === null &&
+            Number.isFinite(sim.ball.x) &&
+            Number.isFinite(sim.ball.y)
+          ) {
+            const ballVx = Number.isFinite(sim.ball.vx) ? sim.ball.vx : 0;
+            const ballVy = Number.isFinite(sim.ball.vy) ? sim.ball.vy : 0;
             sim.ball.prevY = sim.ball.y;
-            sim.ball.vy += COURT.gravityBall * dt;
+            sim.ball.vy = ballVy + COURT.gravityBall * safeDt;
             sim.ball.x = Math.max(
               COURT.leftWallX + COURT.ballRadius,
-              Math.min(COURT.rightWallX - COURT.ballRadius, sim.ball.x + sim.ball.vx * dt)
+              Math.min(COURT.rightWallX - COURT.ballRadius, sim.ball.x + ballVx * safeDt * 0.65)
             );
             sim.ball.y = Math.max(
               12 + COURT.ballRadius,
-              Math.min(COURT.floorY - COURT.ballRadius, sim.ball.y + sim.ball.vy * dt)
+              Math.min(COURT.floorY - COURT.ballRadius, sim.ball.y + sim.ball.vy * safeDt * 0.65)
             );
-            sim.ball.spin += sim.ball.vx * 0.028 * dt;
+            sim.ball.spin = (Number.isFinite(sim.ball.spin) ? sim.ball.spin : 0) + ballVx * 0.028 * safeDt;
           }
         }
       }
@@ -1863,7 +1796,7 @@ export default function BasketOnlineCanvas({
       activeSim.pendingNetSfx = [];
       activeSim.flashAlpha = 0;
     };
-  }, [isActiveTab, isHost, isMatchOver, isRoomHydrated, myRole]);
+  }, [isActiveTab, isHost, isMatchOver, myRole]);
 
   const setDirInput = (dir: 'left' | 'right', active: boolean) => {
     if (localInputRef.current[dir] !== active) {
@@ -1893,22 +1826,24 @@ export default function BasketOnlineCanvas({
     }
   };
 
-  // Always normalize scores strictly from room.host_id === myUserId (never from local join/INSERT order)
-  const displayRoom =
-    room.status === 'finished' || room.status === 'forfeited' || room.status === 'draw'
-      ? room
-      : effectiveRoom;
-  const authoritativeHostScore =
-    mergedStatus === 'playing' ? hud.hostScore : displayRoom.host_score;
-  const authoritativeGuestScore =
-    mergedStatus === 'playing' ? hud.guestScore : displayRoom.guest_score;
-  const myScore = displayRoom.host_id === myUserId ? authoritativeHostScore : authoritativeGuestScore;
-  const oppScore = displayRoom.host_id === myUserId ? authoritativeGuestScore : authoritativeHostScore;
-  const didIWin = displayRoom.winner_id === myUserId;
-  const isDraw = mergedStatus === 'draw';
+  const myScore = isHost
+    ? room.status === 'playing'
+      ? hud.hostScore
+      : room.host_score
+    : room.status === 'playing'
+    ? hud.guestScore
+    : room.guest_score;
+  const oppScore = isHost
+    ? room.status === 'playing'
+      ? hud.guestScore
+      : room.guest_score
+    : room.status === 'playing'
+    ? hud.hostScore
+    : room.host_score;
+  const didIWin = room.winner_id === myUserId;
+  const isDraw = room.status === 'draw';
   const iForfeited =
-    forfeitReason !== null ||
-    (mergedStatus === 'forfeited' && displayRoom.forfeited_by === myUserId);
+    forfeitReason !== null || (room.status === 'forfeited' && room.forfeited_by === myUserId);
 
   return (
     <div className="flex-1 flex flex-col bg-[#0b0b0d] overflow-hidden select-none">
@@ -1990,26 +1925,16 @@ export default function BasketOnlineCanvas({
             aria-label="Teren Basket 1v1 Anliy"
           />
 
-          {!isMatchOver && (!isRoomHydrated || hud.syncing) && (
+          {!isMatchOver && hud.syncing && (
             <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded-lg bg-[#0f172a]/80 px-2.5 py-1 text-[10px] font-bold text-amber-300 whitespace-nowrap backdrop-blur-sm inline-flex items-center gap-1.5">
               <Loader2 className="h-3 w-3 animate-spin" />
               <span>Ap senkronize match la...</span>
             </div>
           )}
 
-          {!isMatchOver && isRoomHydrated && !hud.syncing && hud.possession === myRole && !hud.isCharging && (
+          {!isMatchOver && !hud.syncing && hud.possession === myRole && !hud.isCharging && (
             <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded-lg bg-[#0f172a]/75 px-2.5 py-1 text-[10px] font-bold text-white whitespace-nowrap backdrop-blur-sm">
               Kenbe &laquo;Tire&raquo; epi lage nan zòn vèt la
-            </div>
-          )}
-
-          {/* Discrete live-match diagnostic badge (role · roomId last 4 · status · channel) */}
-          {!isMatchOver && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute bottom-1.5 left-1.5 rounded bg-black/50 px-1.5 py-0.5 font-mono text-[9px] leading-none text-white/75 backdrop-blur-xs"
-            >
-              {`${isHost ? 'H' : 'G'} · ${roomId.slice(-4)} · ${mergedStatus}${effectiveRoom.started_at ? '' : ' !sa'} · ${channelStateLabel}`}
             </div>
           )}
 
