@@ -7,9 +7,13 @@ import {
   Bot,
   ChevronDown,
   Crown,
+  Database,
+  Globe,
   History,
+  KeyRound,
   Loader2,
   Play,
+  Radio,
   Trophy,
   Wallet,
 } from 'lucide-react';
@@ -17,6 +21,7 @@ import {
   PENALTY_MIN_BET,
   PENALTY_PRESET_BETS,
   PenaltyMatchHistoryItem,
+  PenaltyRoom,
 } from '@/lib/penalty';
 import { formatHTG } from '@/lib/types';
 
@@ -26,8 +31,15 @@ interface PenaltyLobbyProps {
   isStartingBet: boolean;
   betError: string;
   penaltyHistory: PenaltyMatchHistoryItem[];
+  publicChallengesCount: number;
+  activeOnlineRoom: PenaltyRoom | null;
+  needsSqlSetup: boolean;
   onStartFreeMatch: () => void;
   onStartBetMatch: (betAmount: number) => void;
+  onOpenPrivateFree: () => void;
+  onOpenPrivateBet: () => void;
+  onOpenPublicChallenges: () => void;
+  onResumeActiveRoom: () => void;
   onOpenAuth: () => void;
   onOpenWallet: (tab: 'deposit' | 'withdraw') => void;
   onOpenHistory: () => void;
@@ -40,8 +52,15 @@ export default function PenaltyLobby({
   isStartingBet,
   betError,
   penaltyHistory,
+  publicChallengesCount,
+  activeOnlineRoom,
+  needsSqlSetup,
   onStartFreeMatch,
   onStartBetMatch,
+  onOpenPrivateFree,
+  onOpenPrivateBet,
+  onOpenPublicChallenges,
+  onResumeActiveRoom,
   onOpenAuth,
   onOpenWallet,
   onOpenHistory,
@@ -79,8 +98,8 @@ export default function PenaltyLobby({
             Pènalte 1v1
           </h1>
           <p className="mt-2.5 text-sm sm:text-base text-slate-300/80 max-w-xl leading-relaxed">
-            Chwazi <strong className="text-white">1 nan 6 zòn</strong> anba yo pou tire touswit.
-            Apre 5 tir, ou vin <strong className="text-cyan-300">gadyen</strong>.
+            Chwazi <strong className="text-white">1 nan 6 zòn</strong> anba yo pou tire
+            touswit. Apre 5 tir, ou vin <strong className="text-cyan-300">gadyen</strong>.
             Si egalite = <strong className="text-white">Sudden Death</strong>.
           </p>
 
@@ -109,11 +128,8 @@ export default function PenaltyLobby({
           className="hidden lg:block w-[278px] rounded-2xl border border-cyan-400/40 overflow-hidden bg-[#040b16] shadow-2xl shadow-cyan-950/60"
         >
           <div className="relative h-[172px] bg-gradient-to-b from-[#020611] via-[#07203e] to-[#0c3156] overflow-hidden">
-            {/* Cool cyan stadium floodlights */}
             <div className="absolute left-5 top-3 h-2 w-7 rounded-sm bg-cyan-50/95 shadow-[0_0_26px_9px_rgba(56,189,248,0.42)]" />
             <div className="absolute right-5 top-3 h-2 w-7 rounded-sm bg-cyan-50/95 shadow-[0_0_26px_9px_rgba(56,189,248,0.42)]" />
-
-            {/* Clean 3D Goal frame (no targets/labels inside) */}
             <div className="absolute left-1/2 -translate-x-1/2 top-9 w-[184px] h-[74px] border-t-[4px] border-x-[4px] border-slate-100 bg-slate-950/45 shadow-[inset_0_10px_18px_rgba(0,0,0,0.52)]">
               <div
                 className="w-full h-full opacity-35"
@@ -123,14 +139,11 @@ export default function PenaltyLobby({
                   backgroundSize: '14px 14px',
                 }}
               />
-              {/* Keeper silhouette in cyan/navy kit */}
               <div className="absolute left-1/2 -translate-x-1/2 bottom-1 flex flex-col items-center">
                 <div className="h-3.5 w-3.5 rounded-full bg-[#946242] border border-black" />
                 <div className="h-6 w-5 rounded bg-cyan-500 border border-slate-950" />
               </div>
             </div>
-
-            {/* Natural green turf + penalty ball */}
             <div className="absolute inset-x-0 bottom-0 h-[62px] bg-gradient-to-b from-[#15773c] to-[#0f5a2d] border-t-2 border-white/80">
               <div className="mx-auto mt-7 h-6 w-6 rounded-full bg-gradient-to-br from-white via-slate-200 to-slate-400 border border-slate-900 shadow-lg" />
             </div>
@@ -138,9 +151,59 @@ export default function PenaltyLobby({
         </div>
       </motion.section>
 
-      {/* Strictly 2 Compact Electric-Blue Modes for Etap 1 */}
+      {/* SQL Setup Banner if penalty_rooms is not yet installed in Supabase */}
+      {needsSqlSetup && (
+        <div className="mt-5 rounded-2xl bg-[#07111d] border border-cyan-400/50 p-3.5 sm:p-4 flex items-start gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-cyan-500/15 border border-cyan-400/35 text-cyan-300">
+            <Database className="h-4 w-4" />
+          </div>
+          <div className="min-w-0 text-xs sm:text-sm text-sky-100 leading-relaxed">
+            <p className="font-bold text-cyan-300">
+              Multijwè Pènalte la poko enstale sou Supabase
+            </p>
+            <p className="text-slate-300/85 mt-0.5">
+              Egzekite fichye{' '}
+              <code className="font-mono text-cyan-200 bg-cyan-500/10 px-1.5 py-0.5 rounded">
+                supabase/penalty_multiplayer.sql
+              </code>{' '}
+              nan SQL Editor Supabase ou a pou aktive Pati Prive ak Defi Piblik yo.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Active Online Penalty Room Resume Banner */}
+      {activeOnlineRoom && (
+        <div className="mt-5 rounded-2xl bg-[#07111d] border border-cyan-400/55 p-3.5 sm:p-4 flex items-center justify-between gap-3 shadow-lg shadow-cyan-950/50">
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold text-cyan-400">
+              {activeOnlineRoom.status === 'playing'
+                ? 'Match Pènalte an kous'
+                : activeOnlineRoom.status === 'ready'
+                ? 'Advèsè antre · Ap tann konfimasyon'
+                : activeOnlineRoom.is_public
+                ? 'Defi piblik Pènalte ou an atant'
+                : `Chanm prive · Kòd ${activeOnlineRoom.code}`}
+            </p>
+            <p className="text-xs sm:text-sm font-semibold text-white truncate">
+              {activeOnlineRoom.is_free
+                ? 'Pati Prive Gratis (0 HTG)'
+                : `Miz ${formatHTG(activeOnlineRoom.stake)}`}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onResumeActiveRoom}
+            className="h-9 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-[#04111d] text-xs font-black transition whitespace-nowrap shrink-0"
+          >
+            {activeOnlineRoom.status === 'playing' ? 'Reprann Pati a' : 'Wè / Anile'}
+          </button>
+        </div>
+      )}
+
+      {/* Two Compact Mode Columns matching Gomoku / Domino / Basket */}
       <section className="mt-6 sm:mt-8 grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-        {/* A. Mòd Gratis kont Bot (Mwayen) */}
+        {/* A. Mòd Gratis */}
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
@@ -156,31 +219,58 @@ export default function PenaltyLobby({
             </h2>
           </div>
 
-          <button
-            type="button"
-            onClick={onStartFreeMatch}
-            className="group w-full flex items-center justify-between gap-3 rounded-xl bg-[#040b14] hover:bg-[#0c1c30] border border-cyan-400/20 hover:border-cyan-400/55 p-3.5 text-left transition active:scale-[0.99]"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-cyan-500/15 border border-cyan-400/35 text-cyan-300">
-                <Bot className="h-5 w-5" />
+          <div className="flex flex-col gap-3">
+            {/* 1. Direct Bot Match (Medium) */}
+            <button
+              type="button"
+              onClick={onStartFreeMatch}
+              className="group w-full flex items-center justify-between gap-3 rounded-xl bg-[#040b14] hover:bg-[#0c1c30] border border-cyan-400/20 hover:border-cyan-400/55 p-3.5 text-left transition active:scale-[0.99]"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-cyan-500/15 border border-cyan-400/35 text-cyan-300">
+                  <Bot className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-bold text-white">
+                    Jwe kont Bot (Mwayen)
+                  </h3>
+                  <p className="text-xs text-slate-300/70 truncate">
+                    5 tir chak + Sudden Death · Tir dirèk
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0">
-                <h3 className="text-sm sm:text-base font-bold text-white">
-                  Jwe kont Bot (Mwayen)
-                </h3>
-                <p className="text-xs text-slate-300/70 truncate">
-                  5 tir chak + Sudden Death · Tir dirèk
-                </p>
+              <span className="text-xs font-bold text-cyan-300 group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
+                0 HTG
+              </span>
+            </button>
+
+            {/* 2. Pati Prive Gratis (0 HTG) */}
+            <button
+              type="button"
+              onClick={onOpenPrivateFree}
+              className="group w-full flex items-center justify-between gap-3 rounded-xl bg-[#040b14] hover:bg-[#0c1c30] border border-cyan-400/20 hover:border-cyan-400/55 p-3.5 text-left transition active:scale-[0.99]"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-cyan-500/15 border border-cyan-400/35 text-cyan-300">
+                  <Globe className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-bold text-white">
+                    Pati Prive Gratis
+                  </h3>
+                  <p className="text-xs text-slate-300/70 truncate">
+                    Kreye chanm ak kòd oswa antre ak kòd
+                  </p>
+                </div>
               </div>
-            </div>
-            <span className="text-xs font-bold text-cyan-300 group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
-              0 HTG
-            </span>
-          </button>
+              <span className="text-xs font-bold text-cyan-300 group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
+                0 HTG
+              </span>
+            </button>
+          </div>
         </motion.div>
 
-        {/* B. Mòd Pari kont Bot Lejand (2× brut · 0% frè) */}
+        {/* B. Mòd Pari (HTG) */}
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
@@ -189,171 +279,229 @@ export default function PenaltyLobby({
         >
           <div className="mb-3.5">
             <p className="text-xs font-medium text-cyan-300 mb-0.5">
-              Miz min. {formatHTG(PENALTY_MIN_BET)} · Gany 2× brut
+              Miz min. {formatHTG(PENALTY_MIN_BET)} · PvP 90% · Lejand 2×
             </p>
             <h2 className="font-display text-xl font-bold text-white tracking-tight">
               Mòd Pari (HTG)
             </h2>
           </div>
 
-          <div className="rounded-xl bg-[#040b14] border border-cyan-400/35 overflow-hidden">
+          <div className="flex flex-col gap-3">
+            {/* 3. Pati Prive ak Pari (HTG) */}
             <button
               type="button"
-              aria-expanded={isAccordionExpanded}
-              onClick={() => setBetOpen((v) => !v)}
-              className="w-full flex items-center justify-between gap-3 p-3.5 text-left hover:bg-[#0b1b2e] transition"
+              onClick={onOpenPrivateBet}
+              className="group w-full flex items-center justify-between gap-3 rounded-xl bg-[#040b14] hover:bg-[#0c1c30] border border-cyan-400/20 hover:border-cyan-400/55 p-3.5 text-left transition active:scale-[0.99]"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-cyan-500/20 border border-cyan-400/45 text-cyan-300">
-                  <Crown className="h-5 w-5" />
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-cyan-500/15 border border-cyan-400/35 text-cyan-300">
+                  <KeyRound className="h-5 w-5" />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
-                    <span>Bot Lejand (2×)</span>
-                    <span className="px-1.5 py-0.5 rounded bg-cyan-400/20 text-cyan-300 text-[10px] font-black uppercase">
-                      Lejand
-                    </span>
+                  <h3 className="text-sm sm:text-base font-bold text-white">
+                    Pati Prive ak Pari
                   </h3>
                   <p className="text-xs text-slate-300/70 truncate">
-                    2× brut · 0% frè · Abandòn = pèdi
+                    Kreye oswa antre ak kòd · Miz HTG
                   </p>
                 </div>
               </div>
-              <ChevronDown
-                className={`h-4 w-4 text-cyan-300 shrink-0 transition-transform duration-200 ${
-                  isAccordionExpanded ? 'rotate-180' : ''
-                }`}
-              />
+              <span className="text-xs font-bold text-cyan-300 group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
+                Kòd
+              </span>
             </button>
 
-            {isAccordionExpanded && (
-              <div className="px-3.5 pb-3.5 pt-2.5 border-t border-cyan-400/15 space-y-2.5">
-                <div className="grid grid-cols-4 gap-1.5">
-                  {PENALTY_PRESET_BETS.map((amount) => {
-                    const selected = parsedBet === amount;
-                    return (
-                      <button
-                        key={amount}
-                        type="button"
-                        disabled={isStartingBet}
-                        onClick={() => setBetInput(String(amount))}
-                        className={`h-9 rounded-lg font-mono tabular-nums text-xs font-bold border transition whitespace-nowrap ${
-                          selected
-                            ? 'bg-cyan-400 text-[#04111d] border-cyan-200'
-                            : 'bg-[#07111d] text-sky-50 border-cyan-400/20 hover:border-cyan-400/55'
-                        }`}
-                      >
-                        {amount}
-                      </button>
-                    );
-                  })}
+            {/* 4. Defi Piblik (HTG) */}
+            <button
+              type="button"
+              onClick={onOpenPublicChallenges}
+              className="group w-full flex items-center justify-between gap-3 rounded-xl bg-[#040b14] hover:bg-[#0c1c30] border border-cyan-400/20 hover:border-cyan-400/55 p-3.5 text-left transition active:scale-[0.99]"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-cyan-500/15 border border-cyan-400/35 text-cyan-300">
+                  <Radio className="h-5 w-5" />
                 </div>
-
-                <div className="grid grid-cols-[1fr_auto] gap-2 items-center">
-                  <input
-                    id="penalty-bet-amount"
-                    aria-label="Miz HTG"
-                    type="number"
-                    min={PENALTY_MIN_BET}
-                    step={50}
-                    disabled={isStartingBet}
-                    value={betInput}
-                    onChange={(e) => setBetInput(e.target.value)}
-                    className="w-full h-10 rounded-lg bg-[#07111d] border border-cyan-400/25 focus:border-cyan-300 focus:outline-none px-3 font-mono tabular-nums text-sm font-bold text-white"
-                    placeholder="250"
-                  />
-                  <div className="h-10 px-3 rounded-lg bg-[#07111d] border border-cyan-400/35 flex items-center gap-1.5 whitespace-nowrap">
-                    <span className="text-[11px] text-sky-200/75">Gany:</span>
-                    <span className="font-mono tabular-nums text-xs font-black text-cyan-300">
-                      {parsedBet > 0 ? formatHTG(parsedBet * 2) : '0 HTG'}
-                    </span>
-                  </div>
-                </div>
-
-                {isSignedIn && betBelowMin && (
-                  <p className="flex items-center gap-1.5 text-[11px] font-medium text-sky-200">
-                    <AlertCircle className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-                    <span>Miz minimòm lan se {formatHTG(PENALTY_MIN_BET)}.</span>
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-1.5">
+                    <span>Defi Piblik</span>
+                    {publicChallengesCount > 0 && (
+                      <span className="font-mono text-xs font-black text-cyan-300">
+                        ({publicChallengesCount})
+                      </span>
+                    )}
+                  </h3>
+                  <p className="text-xs text-slate-300/70 truncate">
+                    {publicChallengesCount > 0
+                      ? `${publicChallengesCount} defi aktif an atant`
+                      : 'Kreye oswa aksepte defi anliy'}
                   </p>
-                )}
-
-                {insufficientBalance && (
-                  <p className="flex items-center gap-1.5 text-[11px] font-medium text-sky-100">
-                    <AlertCircle className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-                    <span>Balans ensifizan ({formatHTG(balance)}).</span>
-                  </p>
-                )}
-
-                {betError && (
-                  <p
-                    role="alert"
-                    className="flex items-start gap-1.5 rounded-lg bg-sky-950/70 border border-cyan-400/40 px-2.5 py-1.5 text-[11px] leading-snug text-sky-100"
-                  >
-                    <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-cyan-400" />
-                    <span>{betError}</span>
-                  </p>
-                )}
-
-                <div className="space-y-2 pt-0.5">
-                  {!isSignedIn ? (
-                    <button
-                      type="button"
-                      onClick={onOpenAuth}
-                      className="w-full h-10 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-[#04111d] text-sm font-black transition inline-flex items-center justify-center gap-1.5"
-                    >
-                      <Crown className="h-4 w-4" />
-                      <span>Konekte pou Pari</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={!canLaunchBet}
-                      onClick={() => {
-                        if (!canLaunchBet) return;
-                        onStartBetMatch(parsedBet);
-                      }}
-                      className={`w-full h-10 rounded-xl text-sm font-black transition inline-flex items-center justify-center gap-1.5 ${
-                        canLaunchBet
-                          ? 'bg-cyan-400 hover:bg-cyan-300 text-[#04111d]'
-                          : 'bg-white/10 text-slate-500 cursor-not-allowed'
-                      }`}
-                    >
-                      {isStartingBet ? (
-                        <>
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                          <span>N ap lanse...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Crown className="h-4 w-4" />
-                          <span>Jwe / Peye {formatHTG(parsedBet)}</span>
-                        </>
-                      )}
-                    </button>
-                  )}
-
-                  {isSignedIn && (
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onOpenWallet('deposit')}
-                        className="h-9 rounded-lg border border-cyan-400/35 bg-[#07111d] hover:bg-cyan-500/15 text-cyan-300 text-xs font-semibold transition inline-flex items-center justify-center gap-1.5"
-                      >
-                        <Wallet className="h-3.5 w-3.5" />
-                        <span>Rechaje</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenWallet('withdraw')}
-                        className="h-9 rounded-lg border border-cyan-400/20 bg-[#07111d] hover:bg-cyan-500/10 text-sky-100/80 text-xs font-semibold transition"
-                      >
-                        Retrè
-                      </button>
-                    </div>
-                  )}
                 </div>
               </div>
-            )}
+              <span className="text-xs font-bold text-cyan-300 group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
+                Defye
+              </span>
+            </button>
+
+            {/* 5. Compact Accordion: Pari kont Bot Lejand (2× brut · 0% frè) */}
+            <div className="rounded-xl bg-[#040b14] border border-cyan-400/35 overflow-hidden">
+              <button
+                type="button"
+                aria-expanded={isAccordionExpanded}
+                onClick={() => setBetOpen((v) => !v)}
+                className="w-full flex items-center justify-between gap-3 p-3.5 text-left hover:bg-[#0b1b2e] transition"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-cyan-500/20 border border-cyan-400/45 text-cyan-300">
+                    <Crown className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                      <span>Bot Lejand (2×)</span>
+                      <span className="px-1.5 py-0.5 rounded bg-cyan-400/20 text-cyan-300 text-[10px] font-black uppercase">
+                        Lejand
+                      </span>
+                    </h3>
+                    <p className="text-xs text-slate-300/70 truncate">
+                      2× brut · 0% frè · Abandòn = pèdi
+                    </p>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`h-4 w-4 text-cyan-300 shrink-0 transition-transform duration-200 ${
+                    isAccordionExpanded ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {isAccordionExpanded && (
+                <div className="px-3.5 pb-3.5 pt-2.5 border-t border-cyan-400/15 space-y-2.5">
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {PENALTY_PRESET_BETS.map((amount) => {
+                      const selected = parsedBet === amount;
+                      return (
+                        <button
+                          key={amount}
+                          type="button"
+                          disabled={isStartingBet}
+                          onClick={() => setBetInput(String(amount))}
+                          className={`h-9 rounded-lg font-mono tabular-nums text-xs font-bold border transition whitespace-nowrap ${
+                            selected
+                              ? 'bg-cyan-400 text-[#04111d] border-cyan-200'
+                              : 'bg-[#07111d] text-sky-50 border-cyan-400/20 hover:border-cyan-400/55'
+                          }`}
+                        >
+                          {amount}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-[1fr_auto] gap-2 items-center">
+                    <input
+                      id="penalty-bet-amount"
+                      aria-label="Miz HTG"
+                      type="number"
+                      min={PENALTY_MIN_BET}
+                      step={50}
+                      disabled={isStartingBet}
+                      value={betInput}
+                      onChange={(e) => setBetInput(e.target.value)}
+                      className="w-full h-10 rounded-lg bg-[#07111d] border border-cyan-400/25 focus:border-cyan-300 focus:outline-none px-3 font-mono tabular-nums text-sm font-bold text-white"
+                      placeholder="250"
+                    />
+                    <div className="h-10 px-3 rounded-lg bg-[#07111d] border border-cyan-400/35 flex items-center gap-1.5 whitespace-nowrap">
+                      <span className="text-[11px] text-sky-200/75">Gany:</span>
+                      <span className="font-mono tabular-nums text-xs font-black text-cyan-300">
+                        {parsedBet > 0 ? formatHTG(parsedBet * 2) : '0 HTG'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {isSignedIn && betBelowMin && (
+                    <p className="flex items-center gap-1.5 text-[11px] font-medium text-sky-200">
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                      <span>Miz minimòm lan se {formatHTG(PENALTY_MIN_BET)}.</span>
+                    </p>
+                  )}
+
+                  {insufficientBalance && (
+                    <p className="flex items-center gap-1.5 text-[11px] font-medium text-sky-100">
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                      <span>Balans ensifizan ({formatHTG(balance)}).</span>
+                    </p>
+                  )}
+
+                  {betError && (
+                    <p
+                      role="alert"
+                      className="flex items-start gap-1.5 rounded-lg bg-sky-950/70 border border-cyan-400/40 px-2.5 py-1.5 text-[11px] leading-snug text-sky-100"
+                    >
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-cyan-400" />
+                      <span>{betError}</span>
+                    </p>
+                  )}
+
+                  <div className="space-y-2 pt-0.5">
+                    {!isSignedIn ? (
+                      <button
+                        type="button"
+                        onClick={onOpenAuth}
+                        className="w-full h-10 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-[#04111d] text-sm font-black transition inline-flex items-center justify-center gap-1.5"
+                      >
+                        <Crown className="h-4 w-4" />
+                        <span>Konekte pou Pari</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!canLaunchBet}
+                        onClick={() => {
+                          if (!canLaunchBet) return;
+                          onStartBetMatch(parsedBet);
+                        }}
+                        className={`w-full h-10 rounded-xl text-sm font-black transition inline-flex items-center justify-center gap-1.5 ${
+                          canLaunchBet
+                            ? 'bg-cyan-400 hover:bg-cyan-300 text-[#04111d]'
+                            : 'bg-white/10 text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        {isStartingBet ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            <span>N ap lanse...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Crown className="h-4 w-4" />
+                            <span>Jwe / Peye {formatHTG(parsedBet)}</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+
+                    {isSignedIn && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onOpenWallet('deposit')}
+                          className="h-9 rounded-lg border border-cyan-400/35 bg-[#07111d] hover:bg-cyan-500/15 text-cyan-300 text-xs font-semibold transition inline-flex items-center justify-center gap-1.5"
+                        >
+                          <Wallet className="h-3.5 w-3.5" />
+                          <span>Rechaje</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onOpenWallet('withdraw')}
+                          className="h-9 rounded-lg border border-cyan-400/20 bg-[#07111d] hover:bg-cyan-500/10 text-sky-100/80 text-xs font-semibold transition"
+                        >
+                          Retrè
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </motion.div>
       </section>

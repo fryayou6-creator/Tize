@@ -31,7 +31,7 @@ export type PenaltyShotOutcome = 'goal' | 'saved' | 'miss' | 'post';
 export interface PenaltyMatchHistoryItem {
   id: string;
   date: string;
-  mode: 'free_bot' | 'bet_bot';
+  mode: 'free_bot' | 'bet_bot' | 'private_free' | 'private_bet' | 'public_bet';
   difficulty: PenaltyDifficulty;
   myScore: number;
   botScore: number;
@@ -40,6 +40,10 @@ export interface PenaltyMatchHistoryItem {
   betAmount: number;
   netChange: number;
   forfeited?: boolean;
+  isOnlineMatch?: boolean;
+  roomCode?: string;
+  opponentName?: string;
+  payout?: number;
 }
 
 export interface PenaltyDifficultyConfig {
@@ -434,5 +438,184 @@ export function resolveBotShot(params: {
     outcome: 'goal',
     finalNormX: target.normX,
     finalNormY: target.normY,
+  };
+}
+
+// =========================================================================
+// PENALTY 1v1 MULTIPLAYER (Isolated types & pure deterministic helpers)
+// Zero interaction with Gomoku, Domino, or Basket.
+// =========================================================================
+
+export type PenaltyRoomStatus =
+  | 'waiting'
+  | 'ready'
+  | 'playing'
+  | 'finished'
+  | 'cancelled'
+  | 'forfeited'
+  | 'draw';
+
+export interface PenaltyRoom {
+  id: string;
+  code: string;
+  host_id: string;
+  guest_id: string | null;
+  host_username: string;
+  guest_username: string | null;
+  host_avatar_url?: string | null;
+  guest_avatar_url?: string | null;
+  is_public: boolean;
+  is_free: boolean;
+  stake: number;
+  pot: number;
+  fee: number;
+  winner_payout: number;
+  status: PenaltyRoomStatus;
+  host_score: number;
+  guest_score: number;
+  went_to_sudden_death: boolean;
+  winner_id: string | null;
+  forfeited_by: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  created_at: string;
+  updated_at?: string | null;
+}
+
+export type PenaltyConfirmEvent =
+  | {
+      type: 'guest_pending';
+      roomId: string;
+      guestId: string;
+      guestUsername: string;
+      guestAvatarUrl?: string | null;
+      sentAt: number;
+    }
+  | {
+      type: 'guest_cancelled';
+      roomId: string;
+      guestId: string;
+    }
+  | {
+      type: 'host_confirmed';
+      roomId: string;
+      hostId: string;
+      guestId: string;
+    }
+  | {
+      type: 'host_cancelled';
+      roomId: string;
+      hostId: string;
+      guestId?: string;
+    }
+  | {
+      type: 'guest_joined';
+      roomId: string;
+      guestId: string;
+    }
+  | {
+      type: 'guest_join_failed';
+      roomId: string;
+      guestId: string;
+      error: string;
+    };
+
+export type PenaltyOnlineMatchEvent =
+  | {
+      type: 'turn_pick';
+      roomId: string;
+      turnIndex: number;
+      senderId: string;
+      role: 'shooter' | 'keeper';
+      zoneId: string;
+      sentAt: number;
+    }
+  | {
+      type: 'turn_resolve';
+      roomId: string;
+      turnIndex: number;
+      shooterZoneId: string;
+      keeperZoneId: string;
+      outcome: 'goal' | 'saved';
+      hostScore: number;
+      guestScore: number;
+      wentToSuddenDeath: boolean;
+    };
+
+export function generatePenaltyRoomCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 6; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+
+export function normalizePenaltyRoomCode(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 10);
+}
+
+/**
+ * Pure deterministic PvP Penalty resolution (100% fair mind-game, zero RNG desync):
+ * - Matching exact zone (1 of 6) => SAVED
+ * - Any other zone => GOAL
+ */
+export function resolvePvpPenaltyShot(
+  shooterZone: PenaltyZone,
+  keeperZone: PenaltyZone
+): 'goal' | 'saved' {
+  return shooterZone.id === keeperZone.id ? 'saved' : 'goal';
+}
+
+export function penaltyRoomToHistoryItem(
+  room: PenaltyRoom,
+  myUserId: string
+): PenaltyMatchHistoryItem | null {
+  if (!['finished', 'forfeited', 'draw'].includes(room.status)) return null;
+  const isHost = room.host_id === myUserId;
+  const myScore = isHost ? room.host_score : room.guest_score;
+  const oppScore = isHost ? room.guest_score : room.host_score;
+  const opponentName = isHost
+    ? room.guest_username || 'Advèsè'
+    : room.host_username || 'Advèsè';
+
+  const result: PenaltyMatchResult =
+    room.status === 'draw'
+      ? 'draw'
+      : room.winner_id === myUserId
+      ? 'win'
+      : 'loss';
+
+  const payout =
+    room.is_free || room.stake <= 0
+      ? 0
+      : result === 'win'
+      ? room.winner_payout
+      : result === 'draw'
+      ? room.stake
+      : 0;
+
+  const mode: PenaltyMatchHistoryItem['mode'] = room.is_public
+    ? 'public_bet'
+    : room.is_free
+    ? 'private_free'
+    : 'private_bet';
+
+  return {
+    id: room.id,
+    date: room.finished_at || room.updated_at || room.created_at,
+    mode,
+    difficulty: 'medium',
+    myScore,
+    botScore: oppScore,
+    result,
+    wentToSuddenDeath: room.went_to_sudden_death,
+    betAmount: room.stake,
+    payout,
+    netChange: room.is_free ? 0 : payout - room.stake,
+    forfeited: room.status === 'forfeited' && room.forfeited_by === myUserId,
+    isOnlineMatch: true,
+    roomCode: room.code,
+    opponentName,
   };
 }
