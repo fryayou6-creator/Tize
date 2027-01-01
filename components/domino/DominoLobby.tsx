@@ -3,16 +3,12 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import {
-  AlertCircle,
   ArrowDownToLine,
   ArrowUpFromLine,
   Bot,
-  Check,
   Globe,
-  Loader2,
   Play,
   Radio,
-  RefreshCw,
 } from 'lucide-react';
 import {
   DominoMatchHistoryItem,
@@ -21,7 +17,6 @@ import {
   formatDominoModeLabel,
 } from '@/lib/domino';
 import { formatHTG, MIN_BET, PlayerBadgeInfo } from '@/lib/types';
-import PlayerAvatar from '../PlayerAvatar';
 import DominoTileView from './DominoTileView';
 
 interface DominoLobbyProps {
@@ -42,6 +37,7 @@ interface DominoLobbyProps {
   onOpenWallet: (tab: 'deposit' | 'withdraw') => void;
   dominoHistory?: DominoMatchHistoryItem[];
   onOpenHistory?: () => void;
+  onOpenRules?: () => void;
 }
 
 const DOMINO_MODES: DominoMode[] = ['block', 'draw'];
@@ -49,21 +45,14 @@ const DOMINO_MODES: DominoMode[] = ['block', 'draw'];
 export default function DominoLobby({
   balance,
   activeWaitingRoom,
-  availableChallenges,
-  profilesById,
-  refreshingChallenges,
-  acceptingChallengeId,
-  challengeError,
   onStartBotMatch,
   onOpenPrivateRoom,
   onOpenPublicChallenge,
   onResumeActiveRoom,
-  onAcceptChallenge,
-  onIgnoreChallenge,
-  onRefreshChallenges,
   onOpenWallet,
   dominoHistory = [],
   onOpenHistory,
+  onOpenRules,
 }: DominoLobbyProps) {
   const [selectedBotMode, setSelectedBotMode] = useState<DominoMode>('block');
   const totalMatches = dominoHistory.length;
@@ -101,11 +90,10 @@ export default function DominoLobby({
             </button>
             <button
               type="button"
-              onClick={() => onOpenPublicChallenge('list')}
+              onClick={() => onOpenRules?.()}
               className="flex h-12 items-center gap-2 rounded-xl bg-[#141418] hover:bg-[#1c1c23] border border-white/10 px-5 text-sm font-semibold text-white transition active:scale-[0.98] whitespace-nowrap"
             >
-              <Radio className="h-4 w-4 text-emerald-400" />
-              <span>Defi Disponib ({availableChallenges.length})</span>
+              <span>Règ Jwèt la</span>
             </button>
           </div>
         </div>
@@ -337,114 +325,6 @@ export default function DominoLobby({
             </div>
           </div>
         </motion.div>
-      </section>
-
-      {/* Live Public Domino Challenges List */}
-      <section className="mt-8 sm:mt-10 pt-6 border-t border-white/[0.08] space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h2 className="font-display text-xl font-bold text-white">
-              Defi Piblik ({availableChallenges.length})
-            </h2>
-          </div>
-          <button
-            type="button"
-            disabled={refreshingChallenges}
-            onClick={() => void onRefreshChallenges()}
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#141418] hover:bg-white/10 border border-white/10 text-xs font-semibold text-white disabled:opacity-60 transition shrink-0"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${refreshingChallenges ? 'animate-spin' : ''}`}
-            />
-            <span>Rafrechi</span>
-          </button>
-        </div>
-
-        {challengeError && (
-          <div className="flex items-start gap-2 rounded-xl bg-[#e50914]/15 border border-[#e50914]/40 p-3 text-xs text-white">
-            <AlertCircle className="h-4 w-4 text-[#e50914] shrink-0 mt-0.5" />
-            <span>{challengeError}</span>
-          </div>
-        )}
-
-        {availableChallenges.length === 0 ? (
-          <div className="rounded-2xl bg-[#141418] border border-white/[0.08] p-6 text-center">
-            <p className="text-sm font-semibold text-white">
-              Pa gen defi piblik kounye a.
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {availableChallenges.map((room) => {
-              const isAccepting = acceptingChallengeId === room.id;
-              const hostBadge = profilesById?.[room.host_id];
-              const hostName = hostBadge?.username || room.host_username || 'Jwè Tizè';
-              const hostAvatar = hostBadge?.avatar_url ?? room.host_avatar_url ?? null;
-              return (
-                <div
-                  key={room.id}
-                  className="rounded-2xl bg-[#141418] border border-white/[0.08] hover:border-emerald-500/45 p-4 flex flex-col justify-between gap-3 transition"
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <PlayerAvatar
-                        username={hostName}
-                        avatarUrl={hostAvatar}
-                        size="lg"
-                        ringClassName="border-emerald-500/60"
-                      />
-                      <div className="min-w-0">
-                        <p className="text-base font-bold text-white truncate">
-                          {hostName}
-                        </p>
-                        <p className="text-xs font-semibold text-emerald-400 mt-0.5 truncate">
-                          {formatDominoModeLabel(room.mode)} · Best of 3
-                        </p>
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <p className="text-[11px] text-[#a1a1aa]">Miz</p>
-                      <p className="font-mono text-sm font-bold text-white">
-                        {formatHTG(room.stake)}
-                      </p>
-                    </div>
-                  </div>
-
-                  <p className="text-xs text-[#a1a1aa]">
-                    Gany:{' '}
-                    <span className="font-mono font-bold text-emerald-400">
-                      {formatHTG(room.winner_payout)}
-                    </span>
-                  </p>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      disabled={Boolean(acceptingChallengeId)}
-                      onClick={() => onIgnoreChallenge(room.id)}
-                      className="h-9 rounded-lg bg-[#0b0b0d] hover:bg-white/10 border border-white/10 text-xs font-semibold text-[#a1a1aa] hover:text-white disabled:opacity-50 transition"
-                    >
-                      Inyore
-                    </button>
-                    <button
-                      type="button"
-                      disabled={Boolean(acceptingChallengeId)}
-                      onClick={() => void onAcceptChallenge(room)}
-                      className="h-9 flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-bold text-white transition"
-                    >
-                      {isAccepting ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Check className="h-3.5 w-3.5" />
-                      )}
-                      <span>Aksepte</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
       </section>
 
       {/* Clean unboxed Domino Stats Strip matching Gomoku */}

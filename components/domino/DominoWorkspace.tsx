@@ -69,6 +69,7 @@ interface DominoWorkspaceProps {
   soundEnabled?: boolean;
   dominoHistory?: DominoMatchHistoryItem[];
   onOpenHistory?: () => void;
+  onOpenRules?: () => void;
   onRecordDominoHistory?: (item: DominoMatchHistoryItem) => void;
   onOnlineMatchEnded?: () => void;
   onOpenAuth: () => void;
@@ -85,6 +86,7 @@ export default function DominoWorkspace({
   soundEnabled = true,
   dominoHistory = [],
   onOpenHistory,
+  onOpenRules,
   onRecordDominoHistory,
   onOnlineMatchEnded,
   onOpenAuth,
@@ -1649,6 +1651,7 @@ export default function DominoWorkspace({
         onOpenWallet={onOpenWallet}
         dominoHistory={dominoHistory}
         onOpenHistory={onOpenHistory}
+        onOpenRules={onOpenRules}
       />
 
       {privateModalState.open && (

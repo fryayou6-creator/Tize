@@ -77,7 +77,7 @@ export default function HistoryModal({
     : isBasket
     ? Boolean(onClearBasketHistory) && basketHistory.length > 0
     : isDomino
-    ? Boolean(onClearDominoHistory) && dominoHistory.some((item) => item.source === 'bot')
+    ? Boolean(onClearDominoHistory) && dominoHistory.length > 0
     : history.length > 0;
 
   return (
@@ -610,7 +610,7 @@ export default function HistoryModal({
                   : isBasket
                   ? 'Efase istwa Basket'
                   : isDomino
-                  ? 'Efase pati lokal yo'
+                  ? 'Efase istwa Domino'
                   : 'Efase istwa'}
               </span>
             </button>

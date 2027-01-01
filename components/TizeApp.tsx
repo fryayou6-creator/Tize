@@ -30,6 +30,7 @@ import {
   loadBalance,
   loadBasketHistory,
   loadDominoHistory,
+  loadDominoHistoryClearedAt,
   loadHistory,
   loadPenaltyHistory,
   loadPreferences,
@@ -37,6 +38,7 @@ import {
   saveBalance,
   saveBasketHistory,
   saveDominoHistory,
+  saveDominoHistoryClearedAt,
   saveHistory,
   savePenaltyHistory,
   savePreferences,
@@ -48,7 +50,10 @@ import {
   DominoMatchHistoryItem,
   dominoRoomToHistoryItem,
 } from '@/lib/domino';
-import { fetchMyDominoMatchHistory } from '@/lib/domino-service';
+import {
+  fetchMyDominoMatchHistory,
+  persistDominoHistoryClearedAt,
+} from '@/lib/domino-service';
 import { supabase } from '@/lib/supabase';
 import { useTurnTimer } from '@/hooks/useTurnTimer';
 import {
@@ -132,6 +137,8 @@ export default function TizeApp() {
   const [history, setHistory] = useState<MatchHistoryItem[]>([]);
   const [localDominoHistory, setLocalDominoHistory] = useState<DominoMatchHistoryItem[]>([]);
   const [remoteDominoHistory, setRemoteDominoHistory] = useState<DominoMatchHistoryItem[]>([]);
+  const [dominoHistoryClearedAt, setDominoHistoryClearedAt] = useState<string | null>(null);
+  const dominoHistoryClearedAtRef = useRef<string | null>(null);
   const [basketHistory, setBasketHistory] = useState<BasketMatchHistoryItem[]>([]);
   const [penaltyHistory, setPenaltyHistory] = useState<PenaltyMatchHistoryItem[]>([]);
   const [localRequests, setLocalRequests] = useState<WalletRequest[]>([]);
@@ -400,6 +407,20 @@ export default function TizeApp() {
         accessTokenRef.current = data.session?.access_token ?? null;
         const user = data.session?.user;
         if (!active || !user) return;
+        const remoteClearedRaw = user.user_metadata?.domino_history_cleared_at;
+        const remoteCleared =
+          typeof remoteClearedRaw === 'string' && Number.isFinite(Date.parse(remoteClearedRaw))
+            ? remoteClearedRaw
+            : null;
+        const localCleared = loadDominoHistoryClearedAt(user.id);
+        const mergedCleared =
+          remoteCleared && localCleared
+            ? Date.parse(remoteCleared) >= Date.parse(localCleared)
+              ? remoteCleared
+              : localCleared
+            : remoteCleared || localCleared;
+        dominoHistoryClearedAtRef.current = mergedCleared;
+        setDominoHistoryClearedAt(mergedCleared);
         const fallbackName =
           (user.user_metadata?.username as string | undefined) ||
           user.email?.split('@')[0] ||
@@ -436,8 +457,25 @@ export default function TizeApp() {
       if (!user) {
         setProfile(null);
         setRemoteTransactions([]);
+        setRemoteDominoHistory([]);
+        dominoHistoryClearedAtRef.current = null;
+        setDominoHistoryClearedAt(null);
         return;
       }
+      const remoteClearedRaw = user.user_metadata?.domino_history_cleared_at;
+      const remoteCleared =
+        typeof remoteClearedRaw === 'string' && Number.isFinite(Date.parse(remoteClearedRaw))
+          ? remoteClearedRaw
+          : null;
+      const localCleared = loadDominoHistoryClearedAt(user.id);
+      const mergedCleared =
+        remoteCleared && localCleared
+          ? Date.parse(remoteCleared) >= Date.parse(localCleared)
+            ? remoteCleared
+            : localCleared
+          : remoteCleared || localCleared;
+      dominoHistoryClearedAtRef.current = mergedCleared;
+      setDominoHistoryClearedAt(mergedCleared);
       const fallbackName =
         (user.user_metadata?.username as string | undefined) ||
         user.email?.split('@')[0] ||
@@ -484,19 +522,28 @@ export default function TizeApp() {
     if (!signedInProfileId) return;
     if (activeGameTab !== 'domino' && !showHistory) return;
     let cancelled = false;
-    void fetchMyDominoMatchHistory(signedInProfileId).then((rooms) => {
+    const clearedAt = dominoHistoryClearedAt;
+    void fetchMyDominoMatchHistory(signedInProfileId, clearedAt).then((rooms) => {
       if (cancelled || rooms === null) return;
+      const activeClearedMs = dominoHistoryClearedAtRef.current
+        ? Date.parse(dominoHistoryClearedAtRef.current)
+        : NaN;
       const mapped: DominoMatchHistoryItem[] = [];
       for (const room of rooms) {
         const item = dominoRoomToHistoryItem(room, signedInProfileId);
-        if (item) mapped.push(item);
+        if (!item) continue;
+        if (Number.isFinite(activeClearedMs)) {
+          const itemMs = Date.parse(item.date);
+          if (!Number.isFinite(itemMs) || itemMs <= activeClearedMs) continue;
+        }
+        mapped.push(item);
       }
       setRemoteDominoHistory(mapped);
     });
     return () => {
       cancelled = true;
     };
-  }, [signedInProfileId, activeGameTab, showHistory]);
+  }, [signedInProfileId, activeGameTab, showHistory, dominoHistoryClearedAt]);
 
   // Persist local state to localStorage after hydration
   useEffect(() => {
@@ -539,12 +586,20 @@ export default function TizeApp() {
   }, []);
 
   const refreshDominoHistory = useCallback(async (userId: string) => {
-    const rooms = await fetchMyDominoMatchHistory(userId);
+    const rooms = await fetchMyDominoMatchHistory(userId, dominoHistoryClearedAtRef.current);
     if (rooms === null) return;
+    const activeClearedMs = dominoHistoryClearedAtRef.current
+      ? Date.parse(dominoHistoryClearedAtRef.current)
+      : NaN;
     const mapped: DominoMatchHistoryItem[] = [];
     for (const room of rooms) {
       const item = dominoRoomToHistoryItem(room, userId);
-      if (item) mapped.push(item);
+      if (!item) continue;
+      if (Number.isFinite(activeClearedMs)) {
+        const itemMs = Date.parse(item.date);
+        if (!Number.isFinite(itemMs) || itemMs <= activeClearedMs) continue;
+      }
+      mapped.push(item);
     }
     setRemoteDominoHistory(mapped.slice(0, 100));
   }, []);
@@ -564,16 +619,48 @@ export default function TizeApp() {
   }, []);
 
   const dominoHistory: DominoMatchHistoryItem[] = (() => {
+    const clearedMs = dominoHistoryClearedAt ? Date.parse(dominoHistoryClearedAt) : NaN;
     const seen = new Set<string>();
     const merged: DominoMatchHistoryItem[] = [];
     for (const item of [...remoteDominoHistory, ...localDominoHistory]) {
       if (seen.has(item.id)) continue;
+      if (Number.isFinite(clearedMs)) {
+        const itemMs = Date.parse(item.date);
+        if (Number.isFinite(itemMs) && itemMs <= clearedMs) continue;
+      }
       seen.add(item.id);
       merged.push(item);
     }
     merged.sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
     return merged;
   })();
+
+  const handleClearDominoHistory = useCallback(() => {
+    const maxItemMs = [...remoteDominoHistory, ...localDominoHistory].reduce(
+      (max, item) => {
+        const ts = Date.parse(item.date);
+        return Number.isFinite(ts) && ts > max ? ts : max;
+      },
+      0
+    );
+    const clearIso = new Date(Math.max(Date.now(), maxItemMs)).toISOString();
+    dominoHistoryClearedAtRef.current = clearIso;
+    setDominoHistoryClearedAt(clearIso);
+    setLocalDominoHistory([]);
+    setRemoteDominoHistory([]);
+
+    const curr = profileRef.current;
+    if (curr) {
+      saveDominoHistoryClearedAt(curr.id, clearIso);
+      void persistDominoHistoryClearedAt(clearIso).then((res) => {
+        if (res.error) {
+          showErrorToast(
+            'Nou efase istorik Domino a lokalman, men nou pa rive sove l sou kont ou.'
+          );
+        }
+      });
+    }
+  }, [remoteDominoHistory, localDominoHistory, showErrorToast]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -2811,6 +2898,7 @@ export default function TizeApp() {
               soundEnabled={prefs.soundEnabled}
               dominoHistory={dominoHistory}
               onOpenHistory={() => setShowHistory(true)}
+              onOpenRules={() => setShowRules(true)}
               onRecordDominoHistory={handleRecordDominoHistory}
               onOnlineMatchEnded={() => {
                 const curr = profileRef.current;
@@ -3096,7 +3184,7 @@ export default function TizeApp() {
           initialTab={activeGameTab}
           onClose={() => setShowHistory(false)}
           onClearHistory={() => setHistory([])}
-          onClearDominoHistory={() => setLocalDominoHistory([])}
+          onClearDominoHistory={handleClearDominoHistory}
           onClearBasketHistory={() => setBasketHistory([])}
           onClearPenaltyHistory={() => setPenaltyHistory([])}
         />

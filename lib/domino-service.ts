@@ -441,7 +441,8 @@ export async function fetchMyActiveDominoRoom(
 }
 
 export async function fetchMyDominoMatchHistory(
-  userId: string
+  userId: string,
+  clearedAfterIso?: string | null
 ): Promise<DominoRoom[] | null> {
   if (!supabase || !userId) return null;
 
@@ -460,11 +461,37 @@ export async function fetchMyDominoMatchHistory(
     }
 
     if (!Array.isArray(data)) return [];
-    return data.map((row) =>
+    const normalized = data.map((row) =>
       normalizeDominoRoomRow(row as Record<string, unknown>)
     );
+    const clearedMs = clearedAfterIso ? Date.parse(clearedAfterIso) : NaN;
+    if (!Number.isFinite(clearedMs)) return normalized;
+
+    return normalized.filter((room) => {
+      const ts = Date.parse(room.finished_at || room.updated_at || room.created_at || '');
+      return Number.isFinite(ts) && ts > clearedMs;
+    });
   } catch {
     return null;
+  }
+}
+
+export async function persistDominoHistoryClearedAt(
+  clearedAtIso: string
+): Promise<{ error?: string }> {
+  if (!supabase) return { error: SUPABASE_MISSING_CONFIG_MSG };
+  try {
+    const { error } = await supabase.auth.updateUser({
+      data: { domino_history_cleared_at: clearedAtIso },
+    });
+    if (error) {
+      console.warn('[Tizè Domino persistDominoHistoryClearedAt] Erè:', error.message);
+      return { error: error.message };
+    }
+    return {};
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Nou pa ka efase istorik Domino a.';
+    return { error: msg };
   }
 }
 

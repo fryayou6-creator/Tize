@@ -86,6 +86,25 @@ export function saveDominoHistory(items: DominoMatchHistoryItem[]): void {
   }
 }
 
+export function loadDominoHistoryClearedAt(userId: string): string | null {
+  if (typeof window === 'undefined' || !userId) return null;
+  try {
+    const val = window.localStorage.getItem(`${KEYS.dominoHistory}_cleared_at_${userId}`);
+    return val && Number.isFinite(Date.parse(val)) ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveDominoHistoryClearedAt(userId: string, iso: string): void {
+  if (typeof window === 'undefined' || !userId) return;
+  try {
+    window.localStorage.setItem(`${KEYS.dominoHistory}_cleared_at_${userId}`, iso);
+  } catch {
+    // ignore
+  }
+}
+
 export function loadBasketHistory(): BasketMatchHistoryItem[] {
   if (typeof window === 'undefined') return [];
   try {
