@@ -94,15 +94,16 @@ export default function LandingPage({ onSignUp, onLogin }: LandingPageProps) {
               </div>
 
               <h1 className="font-display text-[clamp(2rem,4.5vw,3.4rem)] font-extrabold leading-[1.08] tracking-tight text-white [text-wrap:balance] max-w-xl">
-                Konpetisyon 1v1 anliy, an Kreyòl.
+                Arèn 1v1 anliy
               </h1>
 
               <p className="mt-5 text-[15px] sm:text-base leading-relaxed text-[#b4b4bc] max-w-md">
-                Jwe <span className="text-white font-semibold">Gomoku</span>,{' '}
+                Antre nan arèn nan. Defye zanmi oswa jwè anliy sou{' '}
+                <span className="text-white font-semibold">Gomoku</span>,{' '}
                 <span className="text-white font-semibold">Domino</span>,{' '}
-                <span className="text-white font-semibold">Basket</span>, ak{' '}
-                <span className="text-white font-semibold">Pènalte</span> — gratis
-                oswa ak miz HTG.
+                <span className="text-white font-semibold">Basket</span> ak{' '}
+                <span className="text-white font-semibold">Pènalte</span>, Que le
+                meilleur gagne
               </p>
 
               <div className="mt-8 flex flex-col sm:flex-row items-stretch sm:items-center gap-3 max-w-md">
