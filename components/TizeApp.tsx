@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
 import { motion } from 'motion/react';
 import {
   AlertCircle,
@@ -105,7 +106,9 @@ import ChallengeJoinedModal from './ChallengeJoinedModal';
 import GomokuCanvas from './GomokuCanvas';
 import Header from './Header';
 import HistoryModal from './HistoryModal';
+import LandingPage from './LandingPage';
 import MainMenu from './MainMenu';
+import tizeLogo from '@/public/images/tize-logo.jpg';
 import OnlineRoomModal from './OnlineRoomModal';
 import PendingHostModal from './PendingHostModal';
 import PlayerAvatar from './PlayerAvatar';
@@ -139,6 +142,7 @@ export default function TizeApp() {
 
   // Supabase Auth & Profile state
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [authChecked, setAuthChecked] = useState<boolean>(() => !supabase);
   const [remoteTransactions, setRemoteTransactions] = useState<SupabaseTransaction[]>([]);
 
   // Navigation & modals
@@ -150,6 +154,7 @@ export default function TizeApp() {
   const [showRules, setShowRules] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showAuth, setShowAuth] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [showAdmin, setShowAdmin] = useState(false);
   const [walletModalTab, setWalletModalTab] = useState<
     'deposit' | 'withdraw' | 'requests' | null
@@ -390,30 +395,36 @@ export default function TizeApp() {
     let active = true;
 
     const syncSession = async () => {
-      const { data } = await supabase!.auth.getSession();
-      accessTokenRef.current = data.session?.access_token ?? null;
-      const user = data.session?.user;
-      if (!active || !user) return;
-      const fallbackName =
-        (user.user_metadata?.username as string | undefined) ||
-        user.email?.split('@')[0] ||
-        'Jwè Tizè';
-      const loaded = await loadOrCreateProfile(user.id, user.email, fallbackName);
-      if (active && loaded) {
-        setProfile(loaded);
-        const [txs, myActiveRoom] = await Promise.all([
-          fetchMySupabaseTransactions(loaded.id),
-          fetchMyActiveRoom(loaded.id),
-        ]);
-        if (active) {
-          setRemoteTransactions(txs);
-          if (myActiveRoom && !activeRoomRef.current) {
-            setActiveRoom(myActiveRoom);
-            if (myActiveRoom.status === 'pending_host') {
-              setPublicJoinedRoom(myActiveRoom);
+      try {
+        const { data } = await supabase!.auth.getSession();
+        accessTokenRef.current = data.session?.access_token ?? null;
+        const user = data.session?.user;
+        if (!active || !user) return;
+        const fallbackName =
+          (user.user_metadata?.username as string | undefined) ||
+          user.email?.split('@')[0] ||
+          'Jwè Tizè';
+        const loaded = await loadOrCreateProfile(user.id, user.email, fallbackName);
+        if (active && loaded) {
+          setProfile(loaded);
+          const [txs, myActiveRoom] = await Promise.all([
+            fetchMySupabaseTransactions(loaded.id),
+            fetchMyActiveRoom(loaded.id),
+          ]);
+          if (active) {
+            setRemoteTransactions(txs);
+            if (myActiveRoom && !activeRoomRef.current) {
+              setActiveRoom(myActiveRoom);
+              if (myActiveRoom.status === 'pending_host') {
+                setPublicJoinedRoom(myActiveRoom);
+              }
             }
           }
         }
+      } catch (err) {
+        console.error('[Tizè] Erè pandan verifikasyon sesyon an:', err);
+      } finally {
+        if (active) setAuthChecked(true);
       }
     };
 
@@ -2588,6 +2599,65 @@ export default function TizeApp() {
   const isPenaltyBoardActive =
     screen === 'menu' && activeGameTab === 'penalty' && penaltyMatchOpen;
 
+  if (!authChecked) {
+    return (
+      <div className="min-h-dvh flex flex-col items-center justify-center gap-5 bg-[#0b0b0d] text-white px-6">
+        <Image
+          src={tizeLogo}
+          alt="Tizè"
+          priority
+          referrerPolicy="no-referrer"
+          className="h-10 sm:h-12 w-auto object-contain mix-blend-lighten select-none"
+        />
+        <Loader2 className="h-5 w-5 animate-spin text-[#e50914]" aria-label="Ap chaje" />
+      </div>
+    );
+  }
+
+  if (!profile) {
+    return (
+      <>
+        <LandingPage
+          onSignUp={() => {
+            setAuthMode('signup');
+            setShowAuth(true);
+          }}
+          onLogin={() => {
+            setAuthMode('login');
+            setShowAuth(true);
+          }}
+        />
+
+        {toastError && (
+          <div
+            role="alert"
+            className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] max-w-[92vw] sm:max-w-md flex items-start gap-2.5 rounded-xl bg-[#141418] border border-[#e50914] px-4 py-3 text-sm text-white shadow-2xl"
+          >
+            <AlertCircle className="h-4 w-4 text-[#e50914] shrink-0 mt-0.5" />
+            <span>{toastError}</span>
+          </div>
+        )}
+
+        {showAuth && (
+          <AuthModal
+            profile={null}
+            initialMode={authMode}
+            onClose={() => setShowAuth(false)}
+            onAuthenticated={(p) => {
+              setProfile(p);
+              setActiveGameTab('gomoku');
+              setScreen('menu');
+              void refreshProfileAndTransactions(p.id, p.email);
+            }}
+            onSignOut={() => {
+              setProfile(null);
+            }}
+          />
+        )}
+      </>
+    );
+  }
+
   return (
     <div
       className={`min-h-dvh flex flex-col bg-[#0b0b0d] text-white ${
@@ -3035,9 +3105,12 @@ export default function TizeApp() {
       {showAuth && (
         <AuthModal
           profile={profile}
+          initialMode={authMode}
           onClose={() => setShowAuth(false)}
           onAuthenticated={(p) => {
             setProfile(p);
+            setActiveGameTab('gomoku');
+            setScreen('menu');
             void refreshProfileAndTransactions(p.id, p.email);
           }}
           onProfileUpdated={(updated) => {

@@ -1,8 +1,10 @@
 'use client';
 
 import React from 'react';
+import Image from 'next/image';
 import { BookOpen, History, Shield, User, Wallet } from 'lucide-react';
 import { formatHTG, UserProfile } from '@/lib/types';
+import tizeLogo from '@/public/images/tize-logo.jpg';
 import PlayerAvatar from './PlayerAvatar';
 
 interface HeaderProps {
@@ -30,15 +32,21 @@ export default function Header({
 }: HeaderProps) {
   return (
     <header className="sticky top-0 z-30 w-full h-14 border-b border-white/[0.08] bg-[#0b0b0d]/95 backdrop-blur-md">
-      <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-3 sm:gap-6 px-3 sm:px-6">
-        {/* Zone 1: Brand Wordmark */}
+      <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-2 sm:gap-6 px-3 sm:px-6">
+        {/* Zone 1: Official Brand Logo */}
         <button
           type="button"
           onClick={onLogoClick}
-          className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 flex items-center"
+          aria-label="Tizè — Paj prensipal"
+          className="flex h-10 items-center shrink-0 focus-visible:outline-[#e50914]"
         >
-          <span>Tizè</span>
-          <span className="text-[#e50914]">.</span>
+          <Image
+            src={tizeLogo}
+            alt="Tizè"
+            priority
+            referrerPolicy="no-referrer"
+            className="h-7 sm:h-8 w-auto max-w-[96px] sm:max-w-[116px] object-contain mix-blend-lighten select-none"
+          />
         </button>
 
         {/* Zone 2: Clean single-line utility links */}

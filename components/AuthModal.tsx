@@ -23,6 +23,7 @@ import PlayerAvatar from './PlayerAvatar';
 
 interface AuthModalProps {
   profile: UserProfile | null;
+  initialMode?: 'login' | 'signup';
   onClose: () => void;
   onAuthenticated: (profile: UserProfile) => void;
   onProfileUpdated?: (profile: UserProfile) => void;
@@ -31,12 +32,13 @@ interface AuthModalProps {
 
 export default function AuthModal({
   profile,
+  initialMode = 'login',
   onClose,
   onAuthenticated,
   onProfileUpdated,
   onSignOut,
 }: AuthModalProps) {
-  const [mode, setMode] = useState<'login' | 'signup'>('login');
+  const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
