@@ -2738,6 +2738,7 @@ export default function TizeApp() {
               profile={profile}
               balance={displayBalance}
               isActiveTab={activeGameTab === 'domino'}
+              soundEnabled={prefs.soundEnabled}
               dominoHistory={dominoHistory}
               onOpenHistory={() => setShowHistory(true)}
               onRecordDominoHistory={handleRecordDominoHistory}

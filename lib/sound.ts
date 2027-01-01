@@ -539,3 +539,200 @@ export function playClickSound(enabled: boolean) {
   osc.start(now);
   osc.stop(now + 0.045);
 }
+
+// Domino Tab Web Audio SFX (shares the single AudioContext & noise buffer)
+export function playDominoPlace(enabled = true, isDouble = false) {
+  if (!enabled) return;
+  const ctx = getContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+
+    // 1. Short crisp dry wood/ivory transient click
+    const noise = ctx.createBufferSource();
+    noise.buffer = getSharedNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(isDouble ? 2250 : 1850, now);
+    filter.frequency.exponentialRampToValueAtTime(920, now + 0.026);
+    filter.Q.value = 2.1;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(isDouble ? 0.095 : 0.08, now + 0.003);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    attachNodeCleanup(noise, filter, nGain);
+    noise.start(now);
+    noise.stop(now + 0.036);
+
+    // 2. Subtle woody/ivory body knock (low gain to prevent clipping)
+    const body = ctx.createOscillator();
+    const bGain = ctx.createGain();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(isDouble ? 490 : 415, now);
+    body.frequency.exponentialRampToValueAtTime(isDouble ? 178 : 152, now + 0.052);
+    bGain.gain.setValueAtTime(0.001, now);
+    bGain.gain.linearRampToValueAtTime(isDouble ? 0.095 : 0.082, now + 0.004);
+    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.064);
+    body.connect(bGain);
+    bGain.connect(ctx.destination);
+    attachNodeCleanup(body, bGain);
+    body.start(now);
+    body.stop(now + 0.07);
+
+    // 3. Light crisp secondary overtone on doubles
+    if (isDouble) {
+      const start = now + 0.014;
+      const tick = ctx.createOscillator();
+      const tGain = ctx.createGain();
+      tick.type = 'sine';
+      tick.frequency.setValueAtTime(840, start);
+      tick.frequency.exponentialRampToValueAtTime(560, start + 0.042);
+      tGain.gain.setValueAtTime(0.001, start);
+      tGain.gain.linearRampToValueAtTime(0.032, start + 0.004);
+      tGain.gain.exponentialRampToValueAtTime(0.001, start + 0.048);
+      tick.connect(tGain);
+      tGain.connect(ctx.destination);
+      attachNodeCleanup(tick, tGain);
+      tick.start(start);
+      tick.stop(start + 0.052);
+    }
+  } catch {
+    // ignore audio errors
+  }
+}
+
+export function playDominoDraw(enabled = true) {
+  if (!enabled) return;
+  const ctx = getContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+
+    // Soft gentle tap
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(300, now);
+    osc.frequency.exponentialRampToValueAtTime(195, now + 0.058);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.055, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.068);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    attachNodeCleanup(osc, gain);
+    osc.start(now);
+    osc.stop(now + 0.074);
+
+    // Very soft brush noise
+    const noise = ctx.createBufferSource();
+    noise.buffer = getSharedNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1250, now);
+    filter.frequency.exponentialRampToValueAtTime(750, now + 0.04);
+    filter.Q.value = 1.4;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.026, now + 0.009);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.046);
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    attachNodeCleanup(noise, filter, nGain);
+    noise.start(now);
+    noise.stop(now + 0.05);
+  } catch {
+    // ignore audio errors
+  }
+}
+
+export function playDominoPass(enabled = true) {
+  if (!enabled) return;
+  const ctx = getContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const taps = [
+      { offset: 0, startFreq: 245, endFreq: 185 },
+      { offset: 0.062, startFreq: 198, endFreq: 148 },
+    ];
+    taps.forEach(({ offset, startFreq, endFreq }) => {
+      const t = now + offset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(startFreq, t);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, t + 0.036);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.046, t + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.044);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      attachNodeCleanup(osc, gain);
+      osc.start(t);
+      osc.stop(t + 0.048);
+    });
+  } catch {
+    // ignore audio errors
+  }
+}
+
+export function playDominoWin(enabled = true, isRoundOnly = false) {
+  if (!enabled) return;
+  const ctx = getContext();
+  if (!ctx) return;
+  try {
+    const notes = isRoundOnly
+      ? [523.25, 659.25, 783.99]
+      : [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((freq, i) => {
+      const start = ctx.currentTime + i * (isRoundOnly ? 0.065 : 0.075);
+      const dur = isRoundOnly ? 0.24 : 0.34;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.072, start + 0.016);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      attachNodeCleanup(osc, gain);
+      osc.start(start);
+      osc.stop(start + dur + 0.02);
+    });
+  } catch {
+    // ignore audio errors
+  }
+}
+
+export function playDominoLoss(enabled = true, isRoundOnly = false) {
+  if (!enabled) return;
+  const ctx = getContext();
+  if (!ctx) return;
+  try {
+    const notes = isRoundOnly ? [277.18, 220] : [293.66, 246.94, 196];
+    notes.forEach((freq, i) => {
+      const start = ctx.currentTime + i * 0.095;
+      const dur = isRoundOnly ? 0.2 : 0.26;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.064, start + 0.016);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      attachNodeCleanup(osc, gain);
+      osc.start(start);
+      osc.stop(start + dur + 0.02);
+    });
+  } catch {
+    // ignore audio errors
+  }
+}
+

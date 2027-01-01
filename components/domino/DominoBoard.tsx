@@ -23,6 +23,12 @@ import {
   getLegalSides,
   hasAnyLegalMove,
 } from '@/lib/domino';
+import {
+  playDominoDraw,
+  playDominoLoss,
+  playDominoPlace,
+  playDominoWin,
+} from '@/lib/sound';
 import { formatHTG } from '@/lib/types';
 import DominoTileView from './DominoTileView';
 
@@ -66,6 +72,8 @@ interface DominoBoardProps {
   resultMessage?: string;
   actionBusy: boolean;
   actionError?: string;
+  soundEnabled?: boolean;
+  isActiveTab?: boolean;
   onPlayTile: (tileIndex: number, side: DominoSide) => Promise<void> | void;
   onDrawTile: () => Promise<void> | void;
   onPassTurn: () => Promise<void> | void;
@@ -298,12 +306,53 @@ function BoardPipFace({ value }: { value: number }) {
   );
 }
 
+type DominoConnectEdge = 'left' | 'right' | 'top' | 'bottom' | null;
+
+interface PlacedEffectState {
+  id: number;
+  index: number;
+  tileKey: string;
+  side: 'left' | 'right' | 'center';
+  x: number;
+  y: number;
+  isDouble: boolean;
+  connectEdge: DominoConnectEdge;
+}
+
+interface FlashEffectState {
+  id: number;
+  tone: 'emerald' | 'amber' | 'red';
+}
+
+function getConnectEdge(
+  placed: SerpentinePlacedTile,
+  neighbor: SerpentinePlacedTile | undefined
+): DominoConnectEdge {
+  if (!neighbor) return null;
+  const dx = neighbor.x - placed.x;
+  const dy = neighbor.y - placed.y;
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    return dx >= 0 ? 'right' : 'left';
+  }
+  return dy >= 0 ? 'bottom' : 'top';
+}
+
+function tileIdentityKey(tile: DominoTile | undefined): string {
+  return tile ? `${tile[0]}:${tile[1]}` : '';
+}
+
 function SerpentineTileView({
   placed,
   edgeRole,
+  newlyPlacedId,
+  isDoublePlacement,
+  connectEdge,
 }: {
   placed: SerpentinePlacedTile;
   edgeRole: 'start' | 'end' | 'both' | null;
+  newlyPlacedId: number | null;
+  isDoublePlacement: boolean;
+  connectEdge: DominoConnectEdge;
 }) {
   const [rawA, rawB] = placed.tile;
   const firstVal = placed.flip ? rawB : rawA;
@@ -321,21 +370,23 @@ function SerpentineTileView({
       ? 'ring-2 ring-emerald-400/80 border-emerald-400'
       : 'border-black/30';
 
-  return (
-    <div
-      aria-label={`Domino ${rawA} - ${rawB}`}
-      style={{
-        position: 'absolute',
-        left: `${placed.x}px`,
-        top: `${placed.y}px`,
-        width: `${width}px`,
-        height: `${height}px`,
-        transform: 'translate(-50%, -50%)',
-      }}
-      className={`flex ${
-        isVertical ? 'flex-col' : 'flex-row'
-      } items-center justify-between rounded-[6px] bg-gradient-to-br from-[#faf8f2] via-[#f0ece2] to-[#e4ded0] border ${ringClass} shadow-md shadow-black/45 select-none`}
-    >
+  const edgeGlowColor = isDoublePlacement
+    ? 'bg-amber-300 shadow-[0_0_10px_rgba(252,211,77,0.95)]'
+    : 'bg-emerald-300 shadow-[0_0_10px_rgba(52,211,153,0.95)]';
+
+  const edgeGlowPosClass =
+    connectEdge === 'left'
+      ? 'left-0 top-[10%] bottom-[10%] w-[3px]'
+      : connectEdge === 'right'
+      ? 'right-0 top-[10%] bottom-[10%] w-[3px]'
+      : connectEdge === 'top'
+      ? 'top-0 left-[10%] right-[10%] h-[3px]'
+      : connectEdge === 'bottom'
+      ? 'bottom-0 left-[10%] right-[10%] h-[3px]'
+      : '';
+
+  const faceContent = (
+    <>
       <div className="flex-1 w-full h-full flex items-center justify-center">
         <BoardPipFace value={firstVal} />
       </div>
@@ -350,6 +401,52 @@ function SerpentineTileView({
       <div className="flex-1 w-full h-full flex items-center justify-center">
         <BoardPipFace value={secondVal} />
       </div>
+    </>
+  );
+
+  const surfaceClass = `relative w-full h-full flex ${
+    isVertical ? 'flex-col' : 'flex-row'
+  } items-center justify-between rounded-[6px] bg-gradient-to-br from-[#faf8f2] via-[#f0ece2] to-[#e4ded0] border ${ringClass} shadow-md shadow-black/45 select-none overflow-hidden`;
+
+  return (
+    <div
+      aria-label={`Domino ${rawA} - ${rawB}`}
+      style={{
+        position: 'absolute',
+        left: `${placed.x}px`,
+        top: `${placed.y}px`,
+        width: `${width}px`,
+        height: `${height}px`,
+        transform: 'translate(-50%, -50%)',
+      }}
+    >
+      {newlyPlacedId !== null ? (
+        <motion.div
+          key={`snap-${newlyPlacedId}`}
+          initial={{ scale: 1.16 }}
+          animate={{ scale: [1.16, 0.96, 1] }}
+          transition={{ duration: 0.14, ease: 'easeOut' }}
+          className={surfaceClass}
+          style={{
+            boxShadow: isDoublePlacement
+              ? '0 0 14px rgba(251,191,36,0.55), 0 4px 10px rgba(0,0,0,0.45)'
+              : '0 0 12px rgba(52,211,153,0.48), 0 4px 10px rgba(0,0,0,0.45)',
+          }}
+        >
+          {faceContent}
+          {connectEdge && (
+            <motion.span
+              aria-hidden="true"
+              initial={{ opacity: 0.95 }}
+              animate={{ opacity: 0 }}
+              transition={{ duration: 0.52, ease: 'easeOut' }}
+              className={`pointer-events-none absolute rounded-full ${edgeGlowPosClass} ${edgeGlowColor}`}
+            />
+          )}
+        </motion.div>
+      ) : (
+        <div className={surfaceClass}>{faceContent}</div>
+      )}
     </div>
   );
 }
@@ -385,6 +482,8 @@ export default function DominoBoard({
   resultMessage,
   actionBusy,
   actionError,
+  soundEnabled = true,
+  isActiveTab = true,
   onPlayTile,
   onDrawTile,
   onPassTurn,
@@ -399,11 +498,68 @@ export default function DominoBoard({
   const [inspectingBoard, setInspectingBoard] = useState(false);
   const [forfeiting, setForfeiting] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [placedEffect, setPlacedEffect] = useState<PlacedEffectState | null>(null);
+  const [flashEffect, setFlashEffect] = useState<FlashEffectState | null>(null);
   const boardContainerRef = useRef<HTMLDivElement | null>(null);
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
     width: 0,
     height: 0,
   });
+
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+  const isActiveTabRef = useRef<boolean>(isActiveTab);
+  const effectSeqRef = useRef<number>(0);
+  const flashSeqRef = useRef<number>(0);
+  const effectTimersRef = useRef<number[]>([]);
+  const prevBoardSnapRef = useRef<{
+    initialized: boolean;
+    boardLen: number;
+    firstKey: string;
+    lastKey: string;
+    boneyardCount: number;
+    roundNumber: number;
+    myScore: number;
+    opponentScore: number;
+    status: DominoBoardProps['status'];
+    hasTransition: boolean;
+    lastOutcomeKey: string;
+  }>({
+    initialized: false,
+    boardLen: 0,
+    firstKey: '',
+    lastKey: '',
+    boneyardCount: boneyardCount,
+    roundNumber: roundNumber,
+    myScore: myScore,
+    opponentScore: opponentScore,
+    status: status,
+    hasTransition: Boolean(roundTransition),
+    lastOutcomeKey: '',
+  });
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    isActiveTabRef.current = isActiveTab;
+    if (!isActiveTab) {
+      effectTimersRef.current.forEach((id) => window.clearTimeout(id));
+      effectTimersRef.current = [];
+      const resetId = window.setTimeout(() => {
+        setPlacedEffect(null);
+        setFlashEffect(null);
+      }, 0);
+      effectTimersRef.current.push(resetId);
+    }
+  }, [isActiveTab]);
+
+  useEffect(() => {
+    return () => {
+      effectTimersRef.current.forEach((id) => window.clearTimeout(id));
+      effectTimersRef.current = [];
+    };
+  }, []);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 500);
@@ -448,6 +604,200 @@ export default function DominoBoard({
   const boardScale = Math.max(0.42, Number.isFinite(rawScale) ? rawScale : 1);
   const boardCenterX = (layout.minX + layout.maxX) / 2;
   const boardCenterY = (layout.minY + layout.maxY) / 2;
+
+  // Lightweight SFX & visual ripple/snap/flash feedback (zero rAF loops)
+  const hasRoundTransition = Boolean(roundTransition);
+  useEffect(() => {
+    const prev = prevBoardSnapRef.current;
+    const firstKey = tileIdentityKey(board[0]);
+    const lastKey = tileIdentityKey(board[board.length - 1]);
+    const isEndedNow =
+      status === 'finished' || status === 'forfeited' || status === 'draw';
+
+    const scheduleTimer = (fn: () => void, ms: number) => {
+      const id = window.setTimeout(() => {
+        effectTimersRef.current = effectTimersRef.current.filter((t) => t !== id);
+        fn();
+      }, ms);
+      effectTimersRef.current.push(id);
+    };
+
+    const ready = !isOnline || isHydrated;
+    if (!ready) {
+      return;
+    }
+
+    if (!prev.initialized) {
+      prevBoardSnapRef.current = {
+        initialized: true,
+        boardLen: board.length,
+        firstKey,
+        lastKey,
+        boneyardCount,
+        roundNumber,
+        myScore,
+        opponentScore,
+        status,
+        hasTransition: hasRoundTransition,
+        lastOutcomeKey: isEndedNow ? `end-${roundNumber}-${status}` : '',
+      };
+      return;
+    }
+
+    if (!isActiveTabRef.current) {
+      prevBoardSnapRef.current = {
+        ...prev,
+        boardLen: board.length,
+        firstKey,
+        lastKey,
+        boneyardCount,
+        roundNumber,
+        myScore,
+        opponentScore,
+        status,
+        hasTransition: hasRoundTransition,
+      };
+      return;
+    }
+
+    // 1. Tile placed (works for Local Bot & Online 1v1, both players)
+    if (board.length > prev.boardLen && layout.items.length === board.length) {
+      const placedAtLeft =
+        board.length > 1 && prev.boardLen > 0 && firstKey !== prev.firstKey && lastKey === prev.lastKey;
+      const placedIndex = placedAtLeft ? 0 : board.length - 1;
+      const placedItem = layout.items[placedIndex];
+      const neighborItem =
+        board.length > 1
+          ? placedAtLeft
+            ? layout.items[1]
+            : layout.items[board.length - 2]
+          : undefined;
+      if (placedItem) {
+        const isDouble = placedItem.tile[0] === placedItem.tile[1];
+        const nextId = ++effectSeqRef.current;
+        const side: PlacedEffectState['side'] =
+          board.length === 1 ? 'center' : placedAtLeft ? 'left' : 'right';
+        const connectEdge = getConnectEdge(placedItem, neighborItem);
+
+        playDominoPlace(soundEnabledRef.current, isDouble);
+
+        scheduleTimer(() => {
+          setPlacedEffect({
+            id: nextId,
+            index: placedIndex,
+            tileKey: tileIdentityKey(placedItem.tile),
+            side,
+            x: placedItem.x,
+            y: placedItem.y,
+            isDouble,
+            connectEdge,
+          });
+        }, 0);
+
+        scheduleTimer(() => {
+          setPlacedEffect((curr) => (curr && curr.id === nextId ? null : curr));
+        }, 620);
+
+        if (isDouble) {
+          const fId = ++flashSeqRef.current;
+          scheduleTimer(() => {
+            setFlashEffect({ id: fId, tone: 'amber' });
+          }, 0);
+          scheduleTimer(() => {
+            setFlashEffect((curr) => (curr && curr.id === fId ? null : curr));
+          }, 440);
+        }
+      }
+    } else if (
+      roundNumber === prev.roundNumber &&
+      board.length === prev.boardLen &&
+      boneyardCount < prev.boneyardCount &&
+      status === 'playing'
+    ) {
+      // 2. Tile drawn from boneyard (local player, bot, or online opponent)
+      playDominoDraw(soundEnabledRef.current);
+    }
+
+    // 3. Round over / Domino / Match finished audio + discrete table flash
+    let nextOutcomeKey = prev.lastOutcomeKey;
+    const isRoundEnded =
+      (status === 'round_over' && prev.status !== 'round_over') ||
+      (hasRoundTransition && !prev.hasTransition && status === 'playing');
+    const isMatchJustEnded =
+      isEndedNow &&
+      prev.status !== 'finished' &&
+      prev.status !== 'forfeited' &&
+      prev.status !== 'draw';
+
+    if (isMatchJustEnded) {
+      const outcomeKey = `match-${roundNumber}-${status}`;
+      if (nextOutcomeKey !== outcomeKey) {
+        nextOutcomeKey = outcomeKey;
+        const tone: FlashEffectState['tone'] =
+          matchResult === 'loss' ? 'red' : 'emerald';
+        if (matchResult === 'loss') {
+          playDominoLoss(soundEnabledRef.current, false);
+        } else if (matchResult === 'draw') {
+          playDominoWin(soundEnabledRef.current, true);
+        } else {
+          playDominoWin(soundEnabledRef.current, false);
+        }
+        const fId = ++flashSeqRef.current;
+        scheduleTimer(() => setFlashEffect({ id: fId, tone }), 0);
+        scheduleTimer(() => {
+          setFlashEffect((curr) => (curr && curr.id === fId ? null : curr));
+        }, 520);
+      }
+    } else if (isRoundEnded) {
+      const outcomeKey = `round-${roundNumber}-${hasRoundTransition ? 't' : 'o'}`;
+      if (nextOutcomeKey !== outcomeKey) {
+        nextOutcomeKey = outcomeKey;
+        const oppScoredMore =
+          opponentScore > prev.opponentScore && myScore === prev.myScore;
+        if (oppScoredMore) {
+          playDominoLoss(soundEnabledRef.current, true);
+          const fId = ++flashSeqRef.current;
+          scheduleTimer(() => setFlashEffect({ id: fId, tone: 'red' }), 0);
+          scheduleTimer(() => {
+            setFlashEffect((curr) => (curr && curr.id === fId ? null : curr));
+          }, 460);
+        } else {
+          playDominoWin(soundEnabledRef.current, true);
+          const fId = ++flashSeqRef.current;
+          scheduleTimer(() => setFlashEffect({ id: fId, tone: 'emerald' }), 0);
+          scheduleTimer(() => {
+            setFlashEffect((curr) => (curr && curr.id === fId ? null : curr));
+          }, 480);
+        }
+      }
+    }
+
+    prevBoardSnapRef.current = {
+      initialized: true,
+      boardLen: board.length,
+      firstKey,
+      lastKey,
+      boneyardCount,
+      roundNumber,
+      myScore,
+      opponentScore,
+      status,
+      hasTransition: hasRoundTransition,
+      lastOutcomeKey: nextOutcomeKey,
+    };
+  }, [
+    board,
+    layout.items,
+    boneyardCount,
+    roundNumber,
+    myScore,
+    opponentScore,
+    status,
+    matchResult,
+    hasRoundTransition,
+    isOnline,
+    isHydrated,
+  ]);
 
   const safeDuration =
     Number.isFinite(turnDurationSeconds) && turnDurationSeconds > 0
@@ -653,6 +1003,31 @@ export default function DominoBoard({
           ref={boardContainerRef}
           className="relative w-full max-w-5xl flex-1 min-h-[160px] rounded-2xl border border-emerald-400/20 bg-black/25 shadow-inner flex items-center justify-center overflow-hidden"
         >
+          {/* Discrete non-blocking flash on double / domino / round or match end */}
+          {flashEffect && (
+            <motion.div
+              key={`flash-${flashEffect.id}`}
+              aria-hidden="true"
+              initial={{ opacity: 0 }}
+              animate={{
+                opacity:
+                  flashEffect.tone === 'red'
+                    ? [0, 0.14, 0]
+                    : flashEffect.tone === 'amber'
+                    ? [0, 0.16, 0]
+                    : [0, 0.2, 0],
+              }}
+              transition={{ duration: 0.44, ease: 'easeOut' }}
+              className={`pointer-events-none absolute inset-0 z-10 ${
+                flashEffect.tone === 'red'
+                  ? 'bg-[radial-gradient(circle_at_center,rgba(229,9,20,0.45),transparent_70%)]'
+                  : flashEffect.tone === 'amber'
+                  ? 'bg-[radial-gradient(circle_at_center,rgba(251,191,36,0.45),transparent_68%)]'
+                  : 'bg-[radial-gradient(circle_at_center,rgba(52,211,153,0.45),transparent_70%)]'
+              }`}
+            />
+          )}
+
           {board.length === 0 ? (
             <p className="px-4 text-sm text-emerald-100/70 text-center">
               Tablo a vid. {isMyTurn ? 'Klike sou yon zo pou kòmanse manch la!' : `Ap tann ${opponentName} mete premye zo a...`}
@@ -665,6 +1040,31 @@ export default function DominoBoard({
                 transformOrigin: '0 0',
               }}
             >
+              {/* Soft expanding felt ripple under newly placed tile */}
+              {placedEffect && (
+                <motion.span
+                  key={`ripple-${placedEffect.id}`}
+                  aria-hidden="true"
+                  initial={{ opacity: 0.72, scale: 0.4 }}
+                  animate={{ opacity: 0, scale: placedEffect.isDouble ? 2.4 : 2.05 }}
+                  transition={{ duration: 0.48, ease: 'easeOut' }}
+                  style={{
+                    position: 'absolute',
+                    left: `${placedEffect.x}px`,
+                    top: `${placedEffect.y}px`,
+                    width: '56px',
+                    height: '56px',
+                    marginLeft: '-28px',
+                    marginTop: '-28px',
+                  }}
+                  className={`pointer-events-none rounded-full border-2 ${
+                    placedEffect.isDouble
+                      ? 'border-amber-300/85 bg-amber-400/15'
+                      : 'border-emerald-300/80 bg-emerald-400/10'
+                  }`}
+                />
+              )}
+
               {layout.items.map((placed, idx) => {
                 const edgeRole =
                   layout.items.length === 1
@@ -674,11 +1074,18 @@ export default function DominoBoard({
                     : idx === layout.items.length - 1
                     ? 'end'
                     : null;
+                const isNewlyPlaced =
+                  placedEffect !== null &&
+                  placedEffect.index === idx &&
+                  placedEffect.tileKey === tileIdentityKey(placed.tile);
                 return (
                   <SerpentineTileView
                     key={`${placed.tile[0]}-${placed.tile[1]}-${idx}`}
                     placed={placed}
                     edgeRole={edgeRole}
+                    newlyPlacedId={isNewlyPlaced ? placedEffect.id : null}
+                    isDoublePlacement={isNewlyPlaced && placedEffect.isDouble}
+                    connectEdge={isNewlyPlaced ? placedEffect.connectEdge : null}
                   />
                 );
               })}

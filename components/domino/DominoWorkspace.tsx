@@ -38,6 +38,7 @@ import {
   subscribeToDominoPublicChallenges,
   subscribeToDominoRoom,
 } from '@/lib/domino-service';
+import { playDominoPass } from '@/lib/sound';
 import { fetchProfilesByIds } from '@/lib/supabase-service';
 import { formatHTG, PlayerBadgeInfo, UserProfile } from '@/lib/types';
 import DominoBoard, { DominoRoundTransition } from './DominoBoard';
@@ -65,6 +66,7 @@ interface DominoWorkspaceProps {
   profile: UserProfile | null;
   balance: number;
   isActiveTab: boolean;
+  soundEnabled?: boolean;
   dominoHistory?: DominoMatchHistoryItem[];
   onOpenHistory?: () => void;
   onRecordDominoHistory?: (item: DominoMatchHistoryItem) => void;
@@ -80,6 +82,7 @@ export default function DominoWorkspace({
   profile,
   balance,
   isActiveTab,
+  soundEnabled = true,
   dominoHistory = [],
   onOpenHistory,
   onRecordDominoHistory,
@@ -129,6 +132,8 @@ export default function DominoWorkspace({
     useState<DominoRoundTransition | null>(null);
 
   const profileRef = useRef<UserProfile | null>(profile);
+  const localMatchRef = useRef<LocalDominoState | null>(localMatch);
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
   const onRefreshProfileRef = useRef(onRefreshProfile);
   const onRecordDominoHistoryRef = useRef(onRecordDominoHistory);
   const onOnlineMatchEndedRef = useRef(onOnlineMatchEnded);
@@ -170,6 +175,14 @@ export default function DominoWorkspace({
   useEffect(() => {
     roundTransitionRef.current = roundTransition;
   }, [roundTransition]);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    localMatchRef.current = localMatch;
+  }, [localMatch]);
 
   useEffect(() => {
     profileRef.current = profile;
@@ -876,6 +889,17 @@ export default function DominoWorkspace({
     }
 
     const timerId = window.setTimeout(() => {
+      const cur = localMatchRef.current;
+      if (!cur || cur.status !== 'playing' || cur.turn !== 'bot') return;
+      const curMove = chooseBestBotDominoMove(
+        cur.botHand,
+        cur.leftEnd,
+        cur.rightEnd
+      );
+      if (!curMove && !(cur.mode === 'draw' && cur.boneyard.length > 0)) {
+        playDominoPass(soundEnabledRef.current);
+      }
+
       setLocalMatch((prev) => {
         if (!prev || prev.status !== 'playing' || prev.turn !== 'bot') return prev;
         const bestMove = chooseBestBotDominoMove(
@@ -967,6 +991,7 @@ export default function DominoWorkspace({
   }, []);
 
   const handleLocalPass = useCallback(() => {
+    playDominoPass(soundEnabledRef.current);
     setLocalMatch((prev) => (prev ? applyLocalPass(prev, 'player') : prev));
   }, []);
 
@@ -1265,6 +1290,7 @@ export default function DominoWorkspace({
         onToastError(msg);
         return;
       }
+      playDominoPass(soundEnabledRef.current);
       if (res.room) applyOnlineRoomSnapshot(res.room);
       const [freshRoom, freshHand] = await Promise.all([
         fetchDominoRoomById(activeRoom.id),
@@ -1443,6 +1469,8 @@ export default function DominoWorkspace({
         matchResult={matchResult}
         resultMessage={localMatch.roundMessage}
         actionBusy={false}
+        soundEnabled={soundEnabled}
+        isActiveTab={isActiveTab}
         onPlayTile={handleLocalPlay}
         onDrawTile={handleLocalDraw}
         onPassTurn={handleLocalPass}
@@ -1564,6 +1592,8 @@ export default function DominoWorkspace({
         resultMessage={resultMessage || noMoveHint}
         actionBusy={actionBusy}
         actionError={actionError}
+        soundEnabled={soundEnabled}
+        isActiveTab={isActiveTab}
         onPlayTile={handleOnlinePlay}
         onDrawTile={handleOnlineDraw}
         onPassTurn={handleOnlinePass}
