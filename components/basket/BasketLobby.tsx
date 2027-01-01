@@ -14,7 +14,6 @@ import {
   Play,
   Radio,
   Trophy,
-  Wallet,
 } from 'lucide-react';
 import {
   BASKET_MIN_BET,
@@ -59,7 +58,6 @@ export default function BasketLobby({
   onOpenPublicChallenges,
   onResumeActiveRoom,
   onOpenAuth,
-  onOpenWallet,
   onOpenHistory,
   onOpenRules,
 }: BasketLobbyProps) {
@@ -454,25 +452,6 @@ export default function BasketLobby({
                       </button>
                     )}
 
-                    {isSignedIn && (
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onOpenWallet('deposit')}
-                          className="h-9 rounded-lg border border-amber-500/30 bg-[#141418] hover:bg-amber-500/10 text-amber-300 text-xs font-semibold transition inline-flex items-center justify-center gap-1.5"
-                        >
-                          <Wallet className="h-3.5 w-3.5" />
-                          <span>Depo</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onOpenWallet('withdraw')}
-                          className="h-9 rounded-lg border border-white/12 bg-[#141418] hover:bg-white/[0.06] text-[#d4d4d8] text-xs font-semibold transition"
-                        >
-                          Retrè
-                        </button>
-                      </div>
-                    )}
                   </div>
                 </div>
               )}

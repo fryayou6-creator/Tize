@@ -15,7 +15,6 @@ import {
   Play,
   Radio,
   Trophy,
-  Wallet,
 } from 'lucide-react';
 import {
   PENALTY_MIN_BET,
@@ -62,7 +61,6 @@ export default function PenaltyLobby({
   onOpenPublicChallenges,
   onResumeActiveRoom,
   onOpenAuth,
-  onOpenWallet,
   onOpenHistory,
   onOpenRules,
 }: PenaltyLobbyProps) {
@@ -468,25 +466,6 @@ export default function PenaltyLobby({
                       </button>
                     )}
 
-                    {isSignedIn && (
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onOpenWallet('deposit')}
-                          className="h-9 rounded-lg border border-cyan-400/35 bg-[#07111d] hover:bg-cyan-500/15 text-cyan-300 text-xs font-semibold transition inline-flex items-center justify-center gap-1.5"
-                        >
-                          <Wallet className="h-3.5 w-3.5" />
-                          <span>Depo</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onOpenWallet('withdraw')}
-                          className="h-9 rounded-lg border border-cyan-400/20 bg-[#07111d] hover:bg-cyan-500/10 text-sky-100/80 text-xs font-semibold transition"
-                        >
-                          Retrè
-                        </button>
-                      </div>
-                    )}
                   </div>
                 </div>
               )}

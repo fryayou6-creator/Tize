@@ -3,8 +3,6 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import {
-  ArrowDownToLine,
-  ArrowUpFromLine,
   Bot,
   Globe,
   Play,
@@ -49,7 +47,6 @@ export default function DominoLobby({
   onOpenPrivateRoom,
   onOpenPublicChallenge,
   onResumeActiveRoom,
-  onOpenWallet,
   dominoHistory = [],
   onOpenHistory,
   onOpenRules,
@@ -303,26 +300,6 @@ export default function DominoLobby({
                 Defye
               </span>
             </button>
-
-            {/* Quick Wallet Actions */}
-            <div className="mt-auto pt-2 grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => onOpenWallet('deposit')}
-                className="flex h-11 items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition active:scale-[0.99]"
-              >
-                <ArrowDownToLine className="h-4 w-4" />
-                <span>Depo</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenWallet('withdraw')}
-                className="flex h-11 items-center justify-center gap-2 rounded-xl bg-[#0b0b0d] hover:bg-emerald-950/40 border border-emerald-500/25 hover:border-emerald-500/50 text-white text-sm font-semibold transition active:scale-[0.99]"
-              >
-                <ArrowUpFromLine className="h-4 w-4 text-emerald-400" />
-                <span>Retrè</span>
-              </button>
-            </div>
           </div>
         </motion.div>
       </section>

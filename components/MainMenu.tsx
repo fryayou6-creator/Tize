@@ -3,8 +3,6 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import {
-  ArrowDownToLine,
-  ArrowUpFromLine,
   Bot,
   Globe,
   Play,
@@ -98,7 +96,6 @@ export default function MainMenu({
   onOpenFreePrivateOnline,
   onOpenBetOnline,
   onOpenPublicChallenge,
-  onOpenWallet,
   onOpenRules,
   onOpenHistory,
 }: MainMenuProps) {
@@ -333,26 +330,6 @@ export default function MainMenu({
                 Defye
               </span>
             </button>
-
-            {/* Quick Wallet Actions (MonCash / NatCash) */}
-            <div className="mt-auto pt-2 grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => onOpenWallet('deposit')}
-                className="flex h-11 items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] text-white text-sm font-semibold transition active:scale-[0.99] whitespace-nowrap"
-              >
-                <ArrowDownToLine className="h-4 w-4" />
-                <span>Depo</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenWallet('withdraw')}
-                className="flex h-11 items-center justify-center gap-2 rounded-xl bg-[#0b0b0d] hover:bg-[#1d1d24] border border-white/10 text-white text-sm font-semibold transition active:scale-[0.99] whitespace-nowrap"
-              >
-                <ArrowUpFromLine className="h-4 w-4" />
-                <span>Retrè</span>
-              </button>
-            </div>
           </div>
         </motion.div>
       </section>
