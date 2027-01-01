@@ -75,7 +75,7 @@ export default function RulesModal({
                 <p>
                   Chak jwè tire <strong className="text-white">5 pènalte</strong>. Ou kòmanse
                   kòm <strong className="text-cyan-400">tirè</strong> pou 5 premye tir yo, apre sa
-                  wòl yo ranvèse: ou vin <strong className="text-cyan-300">gadyen</strong> pou blòke
+                  wòl yo ranvèse: ou vin <strong className="text-cyan-300">gadyen</strong> pou bloke
                   5 tir Bot la.
                 </p>
               </div>
@@ -90,7 +90,7 @@ export default function RulesModal({
               </div>
 
               <div className="space-y-2">
-                <h3 className="text-base font-bold text-white">3. Kòman pou tire &amp; blòke</h3>
+                <h3 className="text-base font-bold text-white">3. Kòman pou tire &amp; bloke</h3>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
                     <strong className="text-white">Tirè:</strong> Klike (oswa peze) dirèkteman sou 1
@@ -104,7 +104,7 @@ export default function RulesModal({
                   </li>
                   <li>
                     <strong className="text-white">Gadyen:</strong> Chwazi ki kote ou vle plonje
-                    anvan revèy la fini pou blòke tir Bot la.
+                    anvan revèy la fini pou bloke tir Bot la.
                   </li>
                 </ul>
               </div>
@@ -152,7 +152,7 @@ export default function RulesModal({
                     <span className="font-mono text-amber-400">3 PTS</span> lan.
                   </li>
                   <li>
-                    <strong className="text-white">Sudden Death:</strong> Si skor la egal a{' '}
+                    <strong className="text-white">Sudden Death:</strong> Si skò a egal a{' '}
                     <span className="font-mono">0:00</span>, gen yon pwolongasyon{' '}
                     <strong className="text-white">30s</strong> kote pwochen panyen an genyen
                     imedyatman.
@@ -168,7 +168,7 @@ export default function RulesModal({
                     sou teren an.
                   </li>
                   <li>
-                    Bouton <strong className="text-white">Sote</strong> a dwat pou sote, blòke oswa
+                    Bouton <strong className="text-white">Sote</strong> a dwat pou sote, bloke oswa
                     pran rebon.
                   </li>
                   <li>
@@ -199,7 +199,7 @@ export default function RulesModal({
                   </li>
                   <li>
                     <strong className="text-orange-400">Anliy (Pati Prive &amp; Defi Piblik):</strong>{' '}
-                    Miz HTG yo blòke sou sèvè a anvan match la kòmanse; ganyan an pran{' '}
+                    Miz HTG yo bloke sou sèvè a anvan match la kòmanse; ganyan an pran{' '}
                     <strong className="text-emerald-400">90% pòt la</strong>, egalite ranbouse, epi
                     abandòn bay advèsè a viktwa a.
                   </li>
@@ -212,7 +212,7 @@ export default function RulesModal({
                 <h3 className="text-base font-bold text-white">1. Objektif jwèt la</h3>
                 <p>
                   Premye jwè ki rive genyen <strong className="text-white">2 manch</strong>{' '}
-                  (fòma <em>Best of 3</em>) genyen match la. Si skor la rive 1-1, gen yon
+                  (fòma <em>Best of 3</em>) genyen match la. Si skò a rive 1-1, gen yon
                   3èm manch desizif.
                 </p>
               </div>
@@ -296,7 +296,7 @@ export default function RulesModal({
                     plis pase balans ou.
                   </li>
                   <li>
-                    <strong className="text-white">Pari Enliy:</strong> Pòt total la se miz 2 jwè yo
+                    <strong className="text-white">Pari Anliy:</strong> Pòt total la se miz 2 jwè yo
                     ansanm. <strong className="text-white">Tizè pran 10%</strong> epi ganyan an pran{' '}
                     <strong className="text-emerald-400">90%</strong> (egzanp: 2 × 250 HTG = 500 HTG →
                     frè 50 HTG, ganyan an resevwa 450 HTG).
@@ -312,7 +312,7 @@ export default function RulesModal({
                 <p>
                   Glise dwèt ou (oswa trennen sourit la) pou deplase sou kaye a. Sèvi ak de dwèt
                   oswa bouton <strong className="text-white">+ / −</strong> pou rale oswa pouse griy
-                  la, epi <strong className="text-white">Rèze</strong> pou retounen nan sant la.
+                  la, epi <strong className="text-white">Santre</strong> pou retounen nan sant la.
                 </p>
               </div>
             </>

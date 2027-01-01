@@ -121,14 +121,13 @@ export default function MainMenu({
       >
         <div className="max-w-2xl">
           <p className="text-xs font-medium text-[#e50914] tracking-wide mb-2.5">
-            Gomoku 50×50 · Kreyòl Ayisyen
+            Gomoku 50×50
           </p>
           <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-tight text-white [text-wrap:balance] leading-[1.08]">
             Alinye 5 pwen an liy anvan advèsè ou a.
           </h1>
           <p className="mt-4 text-base text-[#a1a1aa] leading-relaxed max-w-[58ch]">
-            Jwe Tizè sou yon gwo griy kaye 50×50 ki rapid sou telefòn ak òdinatè.
-            Pratike gratis kont zanmi oswa bot, osinon mize HTG nan mòd pari a.
+            Jwe gratis kont zanmi oswa bot, osinon mize HTG anliy.
           </p>
 
           <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -165,7 +164,6 @@ export default function MainMenu({
           className="flex flex-col rounded-2xl bg-[#141418] border border-white/[0.08] p-5 sm:p-6"
         >
           <div className="mb-5">
-            <p className="text-xs font-medium text-[#a1a1aa] mb-1">San risk · Pou distrè</p>
             <h2 className="font-display text-2xl font-bold text-white tracking-tight">
               Mòd Gratis
             </h2>
@@ -185,12 +183,12 @@ export default function MainMenu({
                 <div className="min-w-0">
                   <h3 className="text-base font-bold text-white">2 Jwè Lokal</h3>
                   <p className="mt-0.5 text-sm text-[#a1a1aa] leading-snug">
-                    Nwa kont Wouj sou menm telefòn oswa òdinatè a.
+                    Menm telefòn oswa òdinatè
                   </p>
                 </div>
               </div>
               <span className="text-xs font-semibold text-[#e50914] group-hover:translate-x-0.5 transition-transform whitespace-nowrap shrink-0">
-                Kòmanse
+                Jwe
               </span>
             </button>
 
@@ -207,7 +205,7 @@ export default function MainMenu({
                 <div className="min-w-0">
                   <h3 className="text-base font-bold text-white">Pati Prive Gratis</h3>
                   <p className="mt-0.5 text-sm text-[#a1a1aa] leading-snug">
-                    Jwe enliy ak zanmi pa kòd (0 HTG, san miz ni balans ki chanje).
+                    Jwe ak zanmi pa kòd
                   </p>
                 </div>
               </div>
@@ -223,10 +221,7 @@ export default function MainMenu({
                   <Bot className="h-5 w-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-white">Jwe Kont Bot</h3>
-                  <p className="mt-0.5 text-sm text-[#a1a1aa] leading-snug">
-                    Chwazi nivo difikilte ou epi teste estrateji ou.
-                  </p>
+                  <h3 className="text-base font-bold text-white">Jwe kont Bot</h3>
                 </div>
               </div>
 
@@ -279,7 +274,7 @@ export default function MainMenu({
           <div className="flex items-start justify-between gap-4 mb-5">
             <div>
               <p className="text-xs font-medium text-[#e50914] mb-1">
-                Miz minimòm: {formatHTG(MIN_BET)}
+                Miz min. {formatHTG(MIN_BET)}
               </p>
               <h2 className="font-display text-2xl font-bold text-white tracking-tight">
                 Mòd Pari (HTG)
@@ -306,9 +301,9 @@ export default function MainMenu({
                   <Globe className="h-5 w-5" />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="text-base font-bold text-white">Pari Enliy · Prive</h3>
+                  <h3 className="text-base font-bold text-white">Pari Anliy · Prive</h3>
                   <p className="mt-0.5 text-sm text-[#a1a1aa] leading-snug">
-                    Chanm prive ant zanmi ak kòd. Pa voye notifikasyon bay lòt jwè.
+                    Chanm prive ak kòd
                   </p>
                 </div>
               </div>
@@ -330,7 +325,7 @@ export default function MainMenu({
                 <div className="min-w-0">
                   <h3 className="text-base font-bold text-white">Defi Piblik</h3>
                   <p className="mt-0.5 text-sm text-[#d4d4d8] leading-snug">
-                    Jwenn yon jwè pou defye an dirèk.
+                    Defi an dirèk
                   </p>
                 </div>
               </div>
@@ -347,7 +342,7 @@ export default function MainMenu({
                 className="flex h-11 items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] text-white text-sm font-semibold transition active:scale-[0.99] whitespace-nowrap"
               >
                 <ArrowDownToLine className="h-4 w-4" />
-                <span>Rechaje</span>
+                <span>Depo</span>
               </button>
               <button
                 type="button"
@@ -372,7 +367,7 @@ export default function MainMenu({
             </p>
           </div>
           <div>
-            <p className="text-xs text-[#a1a1aa]">Viktwa kont bot / enliy</p>
+            <p className="text-xs text-[#a1a1aa]">Viktwa</p>
             <p className="font-mono tabular-nums text-xl font-bold text-white">
               {totalWins}
             </p>
@@ -399,7 +394,7 @@ export default function MainMenu({
           onClick={onOpenHistory}
           className="text-sm font-medium text-[#a1a1aa] hover:text-white underline underline-offset-4 transition whitespace-nowrap"
         >
-          Wè tout istwa pati yo
+          Wè istwa
         </button>
       </section>
     </main>

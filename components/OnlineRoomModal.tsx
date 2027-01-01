@@ -152,7 +152,7 @@ export default function OnlineRoomModal({
             <p className="text-xs font-medium text-[#e50914] mb-1">
               {(activeRoom ? activeRoom.stake === 0 : roomType === 'free')
                 ? 'Pati Prive Gratis · 0 HTG'
-                : 'Pari Enliy · An Dirèk'}
+                : 'Pari Anliy · An Dirèk'}
             </p>
             <h2 id="online-modal-title" className="font-display text-xl font-bold text-white">
               {activeRoom ? 'Ap Tann Advèsè' : 'Kreye oswa Antre nan Chanm'}
@@ -189,8 +189,8 @@ export default function OnlineRoomModal({
           /* Requires Supabase Login */
           <div className="space-y-5">
             <p className="text-sm text-[#a1a1aa] leading-relaxed">
-              Ou dwe konekte ak kont Tizè ou a pou kreye oswa antre nan yon chanm Pari Enliy
-              ak yon lòt jwè sou entènèt la.
+              Ou dwe konekte ak kont Tizè ou a pou kreye oswa antre nan yon chanm Pari Anliy
+              ak yon lòt jwè.
             </p>
             <button
               type="button"
@@ -276,7 +276,7 @@ export default function OnlineRoomModal({
                   </span>
                 </div>
                 <p className="pt-2 border-t border-white/[0.08] text-xs text-[#a1a1aa]">
-                  Menm tablo 50×50, revèy 45s, ak règ sòti/forfè — san okenn kòb HTG.
+                  Tablo 50×50 · 45s pa tou · 0 HTG.
                 </p>
               </div>
             ) : (
@@ -407,7 +407,7 @@ export default function OnlineRoomModal({
                       <span className="font-mono tabular-nums text-white">0 HTG</span>
                     </div>
                     <p className="pt-2 border-t border-white/[0.08] text-xs text-[#a1a1aa] leading-relaxed">
-                      Jwe ak yon zanmi pa kòd sou tablo 50×50 la ak revèy 45s epi menm règ sòti/forfè a. Okenn balans HTG p ap chanje.
+                      Tablo 50×50 · 45s pa tou · Okenn balans pa chanje.
                     </p>
                   </div>
                 ) : (

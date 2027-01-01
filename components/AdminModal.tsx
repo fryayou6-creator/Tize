@@ -175,7 +175,7 @@ export default function AdminModal({
                 Pa gen okenn demann an atant pou kounye a.
               </p>
               <p className="mt-1 text-xs text-[#a1a1aa]">
-                Nouvo demann rechaj oswa retrè MonCash/NatCash ap parèt isit la.
+                Nouvo demann depo oswa retrè MonCash/NatCash ap parèt isit la.
               </p>
             </div>
           ) : (

@@ -795,12 +795,12 @@ export default function GomokuCanvas({
           <button
             type="button"
             onClick={handleResetView}
-            title="Rèze (Rèze Vue)"
-            aria-label="Rèze"
+            title="Santre tablo a"
+            aria-label="Santre"
             className="flex h-10 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-white hover:bg-white/10 active:scale-95 transition whitespace-nowrap"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            <span>Rèze</span>
+            <span>Santre</span>
           </button>
           <button
             type="button"

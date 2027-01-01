@@ -367,7 +367,7 @@ export async function forfeitDominoRoom(
   if (error) {
     return {
       ok: false,
-      error: error.message || 'Pa rive anrejistre fòfe pati Domino a.',
+      error: error.message || 'Pa rive anrejistre abandòn pati Domino a.',
     };
   }
 

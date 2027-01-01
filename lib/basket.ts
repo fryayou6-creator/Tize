@@ -215,7 +215,7 @@ export const BASKET_DIFFICULTIES: Record<BasketDifficulty, BasketDifficultyConfi
   },
   hard: {
     label: 'Difisil',
-    description: 'Bot rapid, li blòke byen epi tir li presi.',
+    description: 'Bot rapid, li bloke byen epi tir li presi.',
     botSpeed: 224,
     botJumpChance: 0.85,
     botReactionSec: 0.11,
@@ -225,7 +225,7 @@ export const BASKET_DIFFICULTIES: Record<BasketDifficulty, BasketDifficultyConfi
   },
   legend: {
     label: 'Lejand',
-    description: 'Advèsè Mòd Pari: trè rapid, blokaj fò, tir 3 pts prèske pèfè.',
+    description: 'Bot Pari: trè rapid, blokaj fò, tir 3 pts presi.',
     botSpeed: 244,
     botJumpChance: 0.94,
     botReactionSec: 0.075,

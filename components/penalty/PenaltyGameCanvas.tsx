@@ -1458,12 +1458,10 @@ export default function PenaltyGameCanvas({
       <div className="shrink-0 flex items-center justify-between gap-2 mb-2 px-0.5">
         <span className="text-[11px] font-medium text-sky-100/70 truncate">
           {isSuddenDeath
-            ? 'Sudden Death · 1 tir chak'
+            ? 'Sudden Death'
             : turnPhase === 'player_shooting'
-            ? `Tir ou: ${Math.min(playerShots.length + 1, PENALTY_REGULATION_SHOTS)}/${PENALTY_REGULATION_SHOTS}`
-            : `Tir Bot: ${Math.min(botShots.length + 1, PENALTY_REGULATION_SHOTS)}/${PENALTY_REGULATION_SHOTS}`}
-          {' · '}
-          {formatPenaltyDifficulty(difficulty)}
+            ? `Tir ${Math.min(playerShots.length + 1, PENALTY_REGULATION_SHOTS)}/${PENALTY_REGULATION_SHOTS}`
+            : `Bot ${Math.min(botShots.length + 1, PENALTY_REGULATION_SHOTS)}/${PENALTY_REGULATION_SHOTS}`}
         </span>
 
         <div className="flex items-center gap-1.5">
@@ -1602,7 +1600,7 @@ export default function PenaltyGameCanvas({
 
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-cyan-300/80">
-                  {isSuddenDeath ? 'Fin match · Sudden Death' : 'Fin match · Pènalte'}
+                  {isSuddenDeath ? 'Sudden Death' : 'Pènalte'}
                 </p>
                 <h2 className="mt-0.5 font-display text-2xl font-black text-white">
                   {matchResult === 'win'
@@ -1681,11 +1679,11 @@ export default function PenaltyGameCanvas({
       <div className="shrink-0 mt-2.5 rounded-2xl bg-[#07111d] border border-cyan-400/25 p-2.5 space-y-2">
         <p className="text-[11px] font-semibold text-center text-sky-200/80">
           {turnPhase === 'player_shooting' && turnStep === 'pick_zone'
-            ? 'Chwazi zòn pou tire dirèkteman'
+            ? 'Chwazi zòn tir la'
             : turnPhase === 'bot_shooting' && turnStep === 'pick_dive'
-            ? 'Chwazi zòn pou plonje'
+            ? 'Chwazi zòn plonje a'
             : turnPhase === 'finished'
-            ? 'Match la fini'
+            ? 'Match fini'
             : 'Swiv aksyon an...'}
         </p>
         <div className="grid grid-cols-3 gap-1.5">

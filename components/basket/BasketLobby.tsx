@@ -92,15 +92,13 @@ export default function BasketLobby({
       >
         <div className="min-w-0">
           <p className="text-xs font-semibold text-amber-400 tracking-wide mb-1.5">
-            Basket 1v1 · 90 segonn · 1:30 → 0:00
+            90 segonn
           </p>
           <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.08]">
             Basket 1v1
           </h1>
           <p className="mt-2.5 text-sm sm:text-base text-[#a1a1aa] max-w-xl leading-relaxed">
-            Panyen <strong className="text-white">2 pts</strong>, tir lwen{' '}
-            <strong className="text-amber-400">3 pts</strong>, egalite ={' '}
-            <strong className="text-white">Sudden Death 30s</strong>.
+            2 pts · 3 pts · Sudden Death
           </p>
 
           <div className="mt-5 flex flex-wrap items-center gap-2.5">
@@ -193,7 +191,6 @@ export default function BasketLobby({
           className="flex flex-col rounded-2xl bg-[#141418] border border-white/[0.08] p-4 sm:p-5"
         >
           <div className="mb-3.5">
-            <p className="text-xs font-medium text-orange-400 mb-0.5">San risk · Pou distrè</p>
             <h2 className="font-display text-xl font-bold text-white tracking-tight">
               Mòd Gratis
             </h2>
@@ -215,7 +212,7 @@ export default function BasketLobby({
                     Jwe kont Bot
                   </h3>
                   <p className="text-xs text-[#a1a1aa] truncate">
-                    Nivo Mwayen · 90s dirèk
+                    Mwayen · 90s
                   </p>
                 </div>
               </div>
@@ -239,7 +236,7 @@ export default function BasketLobby({
                     Pati Prive Gratis
                   </h3>
                   <p className="text-xs text-[#a1a1aa] truncate">
-                    Kreye chanm ak kòd oswa antre ak kòd
+                    Jwe ak zanmi pa kòd
                   </p>
                 </div>
               </div>
@@ -259,7 +256,7 @@ export default function BasketLobby({
         >
           <div className="mb-3.5">
             <p className="text-xs font-medium text-amber-400 mb-0.5">
-              Miz min. {formatHTG(BASKET_MIN_BET)} · PvP 90% · Lejand 2×
+              Miz min. {formatHTG(BASKET_MIN_BET)}
             </p>
             <h2 className="font-display text-xl font-bold text-white tracking-tight">
               Mòd Pari (HTG)
@@ -282,7 +279,7 @@ export default function BasketLobby({
                     Pati Prive ak Pari
                   </h3>
                   <p className="text-xs text-[#a1a1aa] truncate">
-                    Kreye oswa antre ak kòd · Miz HTG
+                    Chanm prive ak kòd
                   </p>
                 </div>
               </div>
@@ -312,8 +309,8 @@ export default function BasketLobby({
                   </h3>
                   <p className="text-xs text-[#a1a1aa] truncate">
                     {publicChallengesCount > 0
-                      ? `${publicChallengesCount} defi aktif an atant`
-                      : 'Kreye oswa aksepte defi anliy'}
+                      ? `${publicChallengesCount} an atant`
+                      : 'Defi an dirèk'}
                   </p>
                 </div>
               </div>
@@ -338,9 +335,6 @@ export default function BasketLobby({
                     <h3 className="text-sm sm:text-base font-bold text-white">
                       Bot Lejand (2×)
                     </h3>
-                    <p className="text-xs text-[#a1a1aa] truncate">
-                      2× brut · 0% frè · Abandòn = pèdi
-                    </p>
                   </div>
                 </div>
                 <ChevronDown
@@ -454,7 +448,7 @@ export default function BasketLobby({
                         ) : (
                           <>
                             <Crown className="h-4 w-4" />
-                            <span>Jwe / Peye {formatHTG(parsedBet)}</span>
+                            <span>Jwe ({formatHTG(parsedBet)})</span>
                           </>
                         )}
                       </button>
@@ -468,7 +462,7 @@ export default function BasketLobby({
                           className="h-9 rounded-lg border border-amber-500/30 bg-[#141418] hover:bg-amber-500/10 text-amber-300 text-xs font-semibold transition inline-flex items-center justify-center gap-1.5"
                         >
                           <Wallet className="h-3.5 w-3.5" />
-                          <span>Rechaje</span>
+                          <span>Depo</span>
                         </button>
                         <button
                           type="button"
@@ -520,7 +514,7 @@ export default function BasketLobby({
             className="inline-flex items-center gap-1.5 text-sm font-semibold text-orange-400 hover:text-amber-300 underline underline-offset-4 transition self-start sm:self-auto"
           >
             <History className="h-4 w-4" />
-            <span>Wè tout istwa pati yo</span>
+            <span>Wè istwa</span>
           </button>
         </div>
       </section>

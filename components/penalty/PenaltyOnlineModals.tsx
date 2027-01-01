@@ -401,7 +401,7 @@ export function PenaltyPrivateRoomModal({
                             className="inline-flex items-center gap-1 text-xs font-bold text-cyan-300 hover:text-cyan-200 whitespace-nowrap"
                           >
                             <Wallet className="h-3.5 w-3.5" />
-                            <span>Rechaje</span>
+                            <span>Depo</span>
                           </button>
                         </div>
                       )}
@@ -910,7 +910,7 @@ export function PenaltyPublicChallengeModal({
                         className="inline-flex items-center gap-1 text-xs font-bold text-cyan-300 hover:text-cyan-200 whitespace-nowrap"
                       >
                         <Wallet className="h-3.5 w-3.5" />
-                        <span>Rechaje</span>
+                        <span>Depo</span>
                       </button>
                     </div>
                   )}

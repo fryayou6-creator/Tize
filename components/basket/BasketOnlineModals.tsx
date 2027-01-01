@@ -393,7 +393,7 @@ export function BasketPrivateRoomModal({
                             className="inline-flex items-center gap-1 text-xs font-bold text-amber-300 hover:text-amber-200 whitespace-nowrap"
                           >
                             <Wallet className="h-3.5 w-3.5" />
-                            <span>Rechaje</span>
+                            <span>Depo</span>
                           </button>
                         </div>
                       )}
@@ -916,7 +916,7 @@ export function BasketPublicChallengeModal({
                         className="inline-flex items-center gap-1 text-xs font-bold text-amber-300 hover:text-amber-200 whitespace-nowrap"
                       >
                         <Wallet className="h-3.5 w-3.5" />
-                        <span>Rechaje</span>
+                        <span>Depo</span>
                       </button>
                     </div>
                   )}

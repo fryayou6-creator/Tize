@@ -1873,7 +1873,7 @@ export default function BasketOnlineCanvas({
 
           {!isMatchOver && !hud.syncing && hud.possession === myRole && !hud.isCharging && (
             <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded-lg bg-[#0f172a]/75 px-2.5 py-1 text-[10px] font-bold text-white whitespace-nowrap backdrop-blur-sm">
-              Kenbe &laquo;Tire&raquo; epi lage nan zòn vèt la
+              Kenbe &laquo;Tire&raquo; → zòn vèt
             </div>
           )}
 
@@ -1938,7 +1938,7 @@ export default function BasketOnlineCanvas({
                       </>
                     ) : didIWin ? (
                       <>
-                        <p className="text-[11px] text-[#a1a1aa]">Peman 90% pòt kredite</p>
+                        <p className="text-[11px] text-[#a1a1aa]">Gany (90%)</p>
                         <p className="font-mono tabular-nums text-xl font-black text-emerald-400">
                           +{formatHTG(room.winner_payout)}
                         </p>

@@ -30,7 +30,7 @@ function formatPenaltyRpcError(message?: string): string {
     lower.includes('schema cache') ||
     lower.includes('does not exist')
   ) {
-    return 'Fonksyon Pari Pènalte la poko enstale sou Supabase. Egzekite fichye supabase/penalty_bot_bet.sql nan SQL Editor la.';
+    return 'Pari Pènalte poko disponib. Egzekite penalty_bot_bet.sql.';
   }
   return message || 'Erè sèvè pou Pari Pènalte la.';
 }
@@ -203,7 +203,7 @@ export function isPenaltyMpMissingError(message?: string): boolean {
 
 function formatPenaltyMpError(message?: string): string {
   if (isPenaltyMpMissingError(message)) {
-    return 'Multijwè Pènalte la poko enstale sou Supabase. Egzekite fichye supabase/penalty_multiplayer.sql nan SQL Editor la.';
+    return 'Pènalte anliy poko disponib. Egzekite penalty_multiplayer.sql.';
   }
   return message || 'Erè sèvè pou chanm Pènalte la.';
 }

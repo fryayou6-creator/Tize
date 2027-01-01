@@ -69,7 +69,7 @@ export default function ResultModal({
     } else {
       headline = `${winnerName} genyen!`;
       subtitle = isForfeit
-        ? `Viktwa pa forfè apre ${movesCount} kou.`
+        ? `Viktwa pa abandòn apre ${movesCount} kou.`
         : isTimeout
         ? `Viktwa pa depasman tan (45s) apre ${movesCount} kou.`
         : `5 pwen aliyen an liy apre ${movesCount} kou.`;

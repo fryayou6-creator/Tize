@@ -29,7 +29,7 @@ function formatBasketRpcError(message?: string): string {
     lower.includes('schema cache') ||
     lower.includes('does not exist')
   ) {
-    return 'Fonksyon Pari Basket la poko enstale sou Supabase. Egzekite fichye supabase/basket_bot_bet.sql nan SQL Editor la.';
+    return 'Pari Basket poko disponib. Egzekite basket_bot_bet.sql.';
   }
   return message || 'Erè sèvè pou Pari Basket la.';
 }
@@ -192,7 +192,7 @@ function formatBasketMpError(message?: string): string {
     lower.includes('does not exist') ||
     lower.includes('basket_rooms')
   ) {
-    return 'Multijwè Basket la poko enstale sou Supabase. Egzekite fichye supabase/basket_multiplayer.sql nan SQL Editor la.';
+    return 'Basket anliy poko disponib. Egzekite basket_multiplayer.sql.';
   }
   return message || 'Erè sèvè pou chanm Basket la.';
 }

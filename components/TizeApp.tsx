@@ -1013,7 +1013,7 @@ export default function TizeApp() {
         finishCalledForRoomRef.current = null;
         console.error('[Tizè timeout] finish echwe:', rpcRes.error);
         showErrorToast(
-          rpcRes.error || 'Nou pa rive finalize forfè tan fini an sou sèvè a.'
+          rpcRes.error || 'Nou pa rive finalize abandòn tan fini an.'
         );
         return;
       }
@@ -2484,9 +2484,9 @@ export default function TizeApp() {
     phone: string,
     amount: number
   ): Promise<{ ok: boolean; error?: string }> => {
-    const currProfile = requireAuth('Konekte anvan ou fè yon demann rechaj.');
+    const currProfile = requireAuth('Konekte anvan ou fè yon demann depo.');
     if (!currProfile) {
-      return { ok: false, error: 'Ou dwe konekte anvan ou fè yon demann rechaj.' };
+      return { ok: false, error: 'Ou dwe konekte anvan ou fè yon demann depo.' };
     }
 
     const reference = `TZ${Math.floor(100000 + Math.random() * 900000)}`;
@@ -2500,7 +2500,7 @@ export default function TizeApp() {
     });
     if (res.error || !res.tx) {
       console.error('[Tizè deposit] Supabase error:', res.error);
-      return { ok: false, error: res.error || 'Nou pa rive voye demann rechaj la.' };
+      return { ok: false, error: res.error || 'Nou pa rive voye demann depo a.' };
     }
     setRemoteTransactions((prev) => [res.tx!, ...prev].slice(0, 100));
     return { ok: true };
@@ -2779,7 +2779,7 @@ export default function TizeApp() {
           }}
           onOpenBetOnline={() => {
             const currProfile = requireAuth(
-              'Konekte oswa kreye yon kont pou jwe Pari Enliy.'
+              'Konekte oswa kreye yon kont pou jwe Pari Anliy.'
             );
             if (!currProfile) return;
             setOnlineModalInitialType('paid');
@@ -3281,12 +3281,12 @@ export default function TizeApp() {
             className="w-full max-w-sm rounded-2xl bg-[#141418] border border-white/10 p-6 shadow-2xl"
           >
             <h3 className="font-display text-lg font-bold text-white">
-              Kite / Sòti nan pati a
+              Kite pati a?
             </h3>
             <p className="mt-2 text-sm text-[#a1a1aa] leading-relaxed">
               {stake === 0
-                ? 'Si ou sòti, ou ap pèdi pati a otomatikman (Gratis · 0 HTG). Èske ou vle kontinye?'
-                : `Si ou sòti, ou ap pèdi pati a otomatikman (miz ${formatHTG(stake)}). Èske ou vle kontinye?`}
+                ? 'Si ou soti, ou ap pèdi pati a otomatikman (0 HTG).'
+                : `Si ou soti, ou ap pèdi pati a otomatikman (miz ${formatHTG(stake)}).`}
             </p>
             <div className="mt-5 grid grid-cols-2 gap-3">
               <button
@@ -3295,7 +3295,7 @@ export default function TizeApp() {
                 onClick={() => setConfirmLeave(null)}
                 className="h-11 rounded-xl bg-[#0b0b0d] hover:bg-white/10 border border-white/10 text-sm font-semibold text-white disabled:opacity-50 transition"
               >
-                Rete nan pati a
+                Rete
               </button>
               <button
                 type="button"
@@ -3308,7 +3308,7 @@ export default function TizeApp() {
                 className="h-11 flex items-center justify-center gap-2 rounded-xl bg-[#e50914] hover:bg-[#cc0812] disabled:opacity-50 text-sm font-bold text-white transition"
               >
                 {forfeitBusy && <Loader2 className="h-4 w-4 animate-spin" />}
-                <span>Wi, sòti</span>
+                <span>Kite</span>
               </button>
             </div>
           </motion.div>

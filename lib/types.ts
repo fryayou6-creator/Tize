@@ -183,7 +183,7 @@ export function getModeLabel(mode: GameMode, difficulty?: BotDifficulty): string
     case 'free_bot':
       return `Kont Bot · ${difficulty ? getDifficultyLabel(difficulty) : 'Fasil'}`;
     case 'bet_online':
-      return 'Pari Enliy';
+      return 'Pari Anliy';
   }
 }
 

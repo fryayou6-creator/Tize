@@ -81,15 +81,13 @@ export default function DominoLobby({
       >
         <div className="max-w-2xl">
           <p className="text-xs font-medium text-emerald-400 tracking-wide mb-2.5">
-            Domino 1v1 · Best of 3 · 7 Zo
+            Domino 1v1
           </p>
           <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-tight text-white [text-wrap:balance] leading-[1.08]">
             Domine tab la nan 2 manch.
           </h1>
           <p className="mt-4 text-base text-[#a1a1aa] leading-relaxed max-w-[58ch]">
-            Chwazi ant <strong className="text-white">Domino Bloke</strong> ak{' '}
-            <strong className="text-white">Domino Tire nan Pil</strong>. Jwe gratis kont
-            Bot la osinon zanmi ak kòd, epi mize HTG an dirèk sou Defi Piblik yo.
+            Bloke oswa Tire nan Pil — gratis oswa ak miz HTG.
           </p>
 
           <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -127,7 +125,7 @@ export default function DominoLobby({
             <DominoTileView tile={[3, 6]} orientation="horizontal" size="sm" />
           </div>
           <p className="text-[11px] font-semibold text-emerald-300/80 tracking-wide">
-            Premye a 2 manch genyen
+            Premye a 2 manch
           </p>
         </div>
       </motion.section>
@@ -170,7 +168,6 @@ export default function DominoLobby({
           className="flex flex-col rounded-2xl bg-[#141418] border border-white/[0.08] p-5 sm:p-6"
         >
           <div className="mb-5">
-            <p className="text-xs font-medium text-emerald-400 mb-1">San risk · Pou distrè</p>
             <h2 className="font-display text-2xl font-bold text-white tracking-tight">
               Mòd Gratis
             </h2>
@@ -185,9 +182,6 @@ export default function DominoLobby({
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-white">Jwe kont Bot</h3>
-                  <p className="mt-0.5 text-sm text-[#a1a1aa] leading-snug">
-                    100% lokal (san Supabase), fòma Best of 3.
-                  </p>
                 </div>
               </div>
 
@@ -223,7 +217,7 @@ export default function DominoLobby({
                   onClick={() => onStartBotMatch(selectedBotMode)}
                   className="w-full h-11 rounded-xl bg-white hover:bg-white/90 text-[#0b0b0d] font-bold text-sm transition active:scale-[0.99]"
                 >
-                  Lanse ({formatDominoModeLabel(selectedBotMode)})
+                  Jwe ({formatDominoModeLabel(selectedBotMode)})
                 </button>
               </div>
             </div>
@@ -241,7 +235,7 @@ export default function DominoLobby({
                 <div className="min-w-0">
                   <h3 className="text-base font-bold text-white">Pati Prive Gratis</h3>
                   <p className="mt-0.5 text-sm text-[#a1a1aa] leading-snug">
-                    Kreye yon chanm 0 HTG epi pataje kòd la bay zanmi ou.
+                    Jwe ak zanmi pa kòd
                   </p>
                 </div>
               </div>
@@ -262,7 +256,7 @@ export default function DominoLobby({
           <div className="flex items-start justify-between gap-4 mb-5">
             <div>
               <p className="text-xs font-medium text-emerald-400 mb-1">
-                Miz minimòm: {formatHTG(MIN_BET)}
+                Miz min. {formatHTG(MIN_BET)}
               </p>
               <h2 className="font-display text-2xl font-bold text-white tracking-tight">
                 Mòd Pari (HTG)
@@ -291,7 +285,7 @@ export default function DominoLobby({
                 <div className="min-w-0">
                   <h3 className="text-base font-bold text-white">Pati Prive ak Pari</h3>
                   <p className="mt-0.5 text-sm text-[#a1a1aa] leading-snug">
-                    Chanm prive ak kòd, miz HTG ak chwa Bloke / Tire nan Pil.
+                    Chanm prive ak kòd
                   </p>
                 </div>
               </div>
@@ -313,7 +307,7 @@ export default function DominoLobby({
                 <div className="min-w-0">
                   <h3 className="text-base font-bold text-white">Defi Piblik</h3>
                   <p className="mt-0.5 text-sm text-[#d4d4d8] leading-snug">
-                    Chwazi mòd domino a ak miz HTG la. Ganyan an pran 90%.
+                    Gany 90%
                   </p>
                 </div>
               </div>
@@ -330,7 +324,7 @@ export default function DominoLobby({
                 className="flex h-11 items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition active:scale-[0.99]"
               >
                 <ArrowDownToLine className="h-4 w-4" />
-                <span>Rechaje</span>
+                <span>Depo</span>
               </button>
               <button
                 type="button"
@@ -350,11 +344,8 @@ export default function DominoLobby({
         <div className="flex items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-xl font-bold text-white">
-              Defi Piblik Domino ki Disponib ({availableChallenges.length})
+              Defi Piblik ({availableChallenges.length})
             </h2>
-            <p className="text-xs text-[#a1a1aa] mt-0.5">
-              Aksepte yon defi an dirèk · Fòma Best of 3
-            </p>
           </div>
           <button
             type="button"
@@ -379,10 +370,7 @@ export default function DominoLobby({
         {availableChallenges.length === 0 ? (
           <div className="rounded-2xl bg-[#141418] border border-white/[0.08] p-6 text-center">
             <p className="text-sm font-semibold text-white">
-              Pa gen okenn defi piblik Domino ki disponib kounye a.
-            </p>
-            <p className="text-xs text-[#a1a1aa] mt-1">
-              Klike sou &ldquo;Defi Piblik&rdquo; anlè a pou lanse pwòp defi pa w.
+              Pa gen defi piblik kounye a.
             </p>
           </div>
         ) : (
@@ -423,7 +411,7 @@ export default function DominoLobby({
                   </div>
 
                   <p className="text-xs text-[#a1a1aa]">
-                    Ganyan an ap pran (90%):{' '}
+                    Gany:{' '}
                     <span className="font-mono font-bold text-emerald-400">
                       {formatHTG(room.winner_payout)}
                     </span>
@@ -469,7 +457,7 @@ export default function DominoLobby({
             </p>
           </div>
           <div>
-            <p className="text-xs text-[#a1a1aa]">Viktwa kont bot / enliy</p>
+            <p className="text-xs text-[#a1a1aa]">Viktwa</p>
             <p className="font-mono tabular-nums text-xl font-bold text-white">
               {totalWins}
             </p>
@@ -497,7 +485,7 @@ export default function DominoLobby({
             onClick={onOpenHistory}
             className="text-sm font-semibold text-emerald-400 hover:text-emerald-300 underline underline-offset-4 transition whitespace-nowrap"
           >
-            Wè tout istwa pati yo
+            Wè istwa
           </button>
         )}
       </section>

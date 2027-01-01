@@ -92,15 +92,13 @@ export default function PenaltyLobby({
       >
         <div className="min-w-0">
           <p className="text-xs font-semibold text-cyan-400 tracking-wide mb-1.5">
-            Pènalte 1v1 · 5 tir chak · Sudden Death
+            5 tir chak
           </p>
           <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.08]">
             Pènalte 1v1
           </h1>
           <p className="mt-2.5 text-sm sm:text-base text-slate-300/80 max-w-xl leading-relaxed">
-            Chwazi <strong className="text-white">1 nan 6 zòn</strong> anba yo pou tire
-            touswit. Apre 5 tir, ou vin <strong className="text-cyan-300">gadyen</strong>.
-            Si egalite = <strong className="text-white">Sudden Death</strong>.
+            Tire · Bloke · Sudden Death
           </p>
 
           <div className="mt-5 flex flex-wrap items-center gap-2.5">
@@ -159,14 +157,14 @@ export default function PenaltyLobby({
           </div>
           <div className="min-w-0 text-xs sm:text-sm text-sky-100 leading-relaxed">
             <p className="font-bold text-cyan-300">
-              Multijwè Pènalte la poko enstale sou Supabase
+              Pènalte anliy poko disponib
             </p>
             <p className="text-slate-300/85 mt-0.5">
-              Egzekite fichye{' '}
+              Egzekite{' '}
               <code className="font-mono text-cyan-200 bg-cyan-500/10 px-1.5 py-0.5 rounded">
                 supabase/penalty_multiplayer.sql
               </code>{' '}
-              nan SQL Editor Supabase ou a pou aktive Pati Prive ak Defi Piblik yo.
+              nan SQL Editor.
             </p>
           </div>
         </div>
@@ -211,9 +209,6 @@ export default function PenaltyLobby({
           className="flex flex-col rounded-2xl bg-[#07111d] border border-cyan-400/20 p-4 sm:p-5"
         >
           <div className="mb-3.5">
-            <p className="text-xs font-medium text-cyan-400 mb-0.5">
-              San risk · Pou distrè
-            </p>
             <h2 className="font-display text-xl font-bold text-white tracking-tight">
               Mòd Gratis
             </h2>
@@ -232,10 +227,10 @@ export default function PenaltyLobby({
                 </div>
                 <div className="min-w-0">
                   <h3 className="text-sm sm:text-base font-bold text-white">
-                    Jwe kont Bot (Mwayen)
+                    Jwe kont Bot
                   </h3>
                   <p className="text-xs text-slate-300/70 truncate">
-                    5 tir chak + Sudden Death · Tir dirèk
+                    Mwayen
                   </p>
                 </div>
               </div>
@@ -259,7 +254,7 @@ export default function PenaltyLobby({
                     Pati Prive Gratis
                   </h3>
                   <p className="text-xs text-slate-300/70 truncate">
-                    Kreye chanm ak kòd oswa antre ak kòd
+                    Jwe ak zanmi pa kòd
                   </p>
                 </div>
               </div>
@@ -279,7 +274,7 @@ export default function PenaltyLobby({
         >
           <div className="mb-3.5">
             <p className="text-xs font-medium text-cyan-300 mb-0.5">
-              Miz min. {formatHTG(PENALTY_MIN_BET)} · PvP 90% · Lejand 2×
+              Miz min. {formatHTG(PENALTY_MIN_BET)}
             </p>
             <h2 className="font-display text-xl font-bold text-white tracking-tight">
               Mòd Pari (HTG)
@@ -302,7 +297,7 @@ export default function PenaltyLobby({
                     Pati Prive ak Pari
                   </h3>
                   <p className="text-xs text-slate-300/70 truncate">
-                    Kreye oswa antre ak kòd · Miz HTG
+                    Chanm prive ak kòd
                   </p>
                 </div>
               </div>
@@ -332,8 +327,8 @@ export default function PenaltyLobby({
                   </h3>
                   <p className="text-xs text-slate-300/70 truncate">
                     {publicChallengesCount > 0
-                      ? `${publicChallengesCount} defi aktif an atant`
-                      : 'Kreye oswa aksepte defi anliy'}
+                      ? `${publicChallengesCount} an atant`
+                      : 'Defi an dirèk'}
                   </p>
                 </div>
               </div>
@@ -355,15 +350,9 @@ export default function PenaltyLobby({
                     <Crown className="h-5 w-5" />
                   </div>
                   <div className="min-w-0">
-                    <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
-                      <span>Bot Lejand (2×)</span>
-                      <span className="px-1.5 py-0.5 rounded bg-cyan-400/20 text-cyan-300 text-[10px] font-black uppercase">
-                        Lejand
-                      </span>
+                    <h3 className="text-sm sm:text-base font-bold text-white">
+                      Bot Lejand (2×)
                     </h3>
-                    <p className="text-xs text-slate-300/70 truncate">
-                      2× brut · 0% frè · Abandòn = pèdi
-                    </p>
                   </div>
                 </div>
                 <ChevronDown
@@ -473,7 +462,7 @@ export default function PenaltyLobby({
                         ) : (
                           <>
                             <Crown className="h-4 w-4" />
-                            <span>Jwe / Peye {formatHTG(parsedBet)}</span>
+                            <span>Jwe ({formatHTG(parsedBet)})</span>
                           </>
                         )}
                       </button>
@@ -487,7 +476,7 @@ export default function PenaltyLobby({
                           className="h-9 rounded-lg border border-cyan-400/35 bg-[#07111d] hover:bg-cyan-500/15 text-cyan-300 text-xs font-semibold transition inline-flex items-center justify-center gap-1.5"
                         >
                           <Wallet className="h-3.5 w-3.5" />
-                          <span>Rechaje</span>
+                          <span>Depo</span>
                         </button>
                         <button
                           type="button"
@@ -539,7 +528,7 @@ export default function PenaltyLobby({
             className="inline-flex items-center gap-1.5 text-sm font-semibold text-cyan-400 hover:text-cyan-300 underline underline-offset-4 transition self-start sm:self-auto"
           >
             <History className="h-4 w-4" />
-            <span>Wè tout istwa pati yo</span>
+            <span>Wè istwa</span>
           </button>
         </div>
       </section>

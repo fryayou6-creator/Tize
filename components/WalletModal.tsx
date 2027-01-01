@@ -81,13 +81,13 @@ export default function WalletModal({
       if (tab === 'deposit') {
         const res = await onSubmitDeposit(provider, formattedPhone, amount);
         if (!res.ok) {
-          setError(res.error || 'Nou pa ka anrejistre rechaj sa a.');
+          setError(res.error || 'Nou pa ka anrejistre depo sa a.');
           return;
         }
         setSuccessMsg(
           isSupabaseSignedIn
-            ? `Demann rechaj ${formatHTG(amount)} via ${provider} voye nan Supabase (an atant validasyon admin).`
-            : `Demann rechaj ${formatHTG(amount)} via ${provider} anrejistre. Li an atant konfimasyon.`
+            ? `Demann depo ${formatHTG(amount)} via ${provider} voye (an atant validasyon).`
+            : `Demann depo ${formatHTG(amount)} via ${provider} anrejistre (an atant).`
         );
         setPhone('');
         setTab('requests');
@@ -99,8 +99,8 @@ export default function WalletModal({
         }
         setSuccessMsg(
           isSupabaseSignedIn
-            ? `Demann retrè ${formatHTG(amount)} sou ${provider} voye nan Supabase (an atant validasyon admin).`
-            : `Demann retrè ${formatHTG(amount)} sou ${provider} (${formattedPhone}) voye avèk siksè.`
+            ? `Demann retrè ${formatHTG(amount)} sou ${provider} voye (an atant validasyon).`
+            : `Demann retrè ${formatHTG(amount)} sou ${provider} (${formattedPhone}) voye.`
         );
         setPhone('');
         setTab('requests');
@@ -163,7 +163,7 @@ export default function WalletModal({
                   : 'text-[#a1a1aa] hover:text-white'
               }`}
             >
-              Rechaje
+              Depo
             </button>
             <button
               type="button"
@@ -222,7 +222,7 @@ export default function WalletModal({
                     >
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-white">
-                          {tx.type === 'deposit' ? 'Rechaj' : 'Retrè'} · {tx.provider}
+                          {tx.type === 'deposit' ? 'Depo' : 'Retrè'} · {tx.provider}
                         </p>
                         <p className="mt-0.5 text-xs text-[#a1a1aa] font-mono tabular-nums">
                           {tx.phone} · Ref: {tx.reference}
@@ -276,7 +276,7 @@ export default function WalletModal({
                   Ou poko gen okenn demann MonCash oswa NatCash.
                 </p>
                 <p className="mt-1 text-xs text-[#a1a1aa]">
-                  Demann rechaj ak retrè ou yo ap parèt isit la.
+                  Demann depo ak retrè ou yo ap parèt isit la.
                 </p>
               </div>
             ) : (
@@ -288,7 +288,7 @@ export default function WalletModal({
                   >
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-white">
-                        {req.type === 'deposit' ? 'Rechaj' : 'Retrè'} · {req.provider}
+                        {req.type === 'deposit' ? 'Depo' : 'Retrè'} · {req.provider}
                       </p>
                       <p className="mt-0.5 text-xs text-[#a1a1aa] font-mono tabular-nums">
                         {req.phone} · Ref: {req.reference}
@@ -425,8 +425,8 @@ export default function WalletModal({
 
               <p className="text-xs text-[#a1a1aa] leading-relaxed">
                 {isSupabaseSignedIn
-                  ? 'Demann lan ap anrejistre sou sèvè Supabase avèk estati "An atant" pou administratè a valide li.'
-                  : 'Ou pa konekte sou Supabase: demann sa a ap sove lokalman nan aparèy ou a (mòd demo).'}
+                  ? 'Demann lan ap anrejistre an atant validasyon.'
+                  : 'Mòd demo lokal: demann lan sove sou aparèy ou a.'}
               </p>
 
               {error && (
@@ -444,7 +444,7 @@ export default function WalletModal({
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                 <span>
                   {tab === 'deposit'
-                    ? `Voye demann rechaj (${provider})`
+                    ? `Voye demann depo (${provider})`
                     : `Voye demann retrè (${provider})`}
                 </span>
               </button>

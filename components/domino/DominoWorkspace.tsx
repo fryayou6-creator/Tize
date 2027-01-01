@@ -1317,7 +1317,7 @@ export default function DominoWorkspace({
     try {
       const res = await forfeitDominoRoom(room.id);
       if (!res.ok) {
-        const msg = res.error || 'Pa rive anrejistre fòfe a.';
+        const msg = res.error || 'Pa rive anrejistre abandòn lan.';
         setActionError(msg);
         onToastError(msg);
         return;
@@ -1535,8 +1535,8 @@ export default function DominoWorkspace({
             : `${winnerNameDisplay} genyen pa timeout (tan ou fini).`
           : isForfeitWin
           ? activeRoom.winner_id === profile.id
-            ? `Ou genyen pa fòfe! ${opponentName} kite pati a.`
-            : `${winnerNameDisplay} genyen pa fòfe.`
+            ? `Ou genyen pa abandòn! ${opponentName} kite pati a.`
+            : `${winnerNameDisplay} genyen pa abandòn.`
           : activeRoom.winner_id === profile.id
           ? 'Felisitasyon! Ou genyen pati Domino a.'
           : `${winnerNameDisplay} genyen pati Domino a.`

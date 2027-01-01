@@ -1356,12 +1356,11 @@ export default function PenaltyOnlineCanvas({
       <div className="shrink-0 flex items-center justify-between gap-2 mb-2 px-0.5">
         <span className="text-[11px] font-medium text-sky-100/75 truncate">
           {isSuddenDeath
-            ? 'Sudden Death · 1 tir chak'
+            ? 'Sudden Death'
             : turnIndex < PENALTY_REGULATION_SHOTS
-            ? `Seri ${isHost ? 'Ou' : oppName}: ${turnIndex + 1}/${PENALTY_REGULATION_SHOTS}`
-            : `Seri ${isHost ? oppName : 'Ou'}: ${turnIndex - PENALTY_REGULATION_SHOTS + 1}/${PENALTY_REGULATION_SHOTS}`}
-          {' · '}
-          {room.is_public ? 'Defi Piblik' : `Kòd ${room.code}`}
+            ? `${isHost ? 'Ou' : oppName}: ${turnIndex + 1}/${PENALTY_REGULATION_SHOTS}`
+            : `${isHost ? oppName : 'Ou'}: ${turnIndex - PENALTY_REGULATION_SHOTS + 1}/${PENALTY_REGULATION_SHOTS}`}
+          {!room.is_public ? ` · ${room.code}` : ''}
         </span>
 
         <div className="flex items-center gap-1.5">
@@ -1503,10 +1502,10 @@ export default function PenaltyOnlineCanvas({
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-cyan-300/80">
                   {room.status === 'forfeited' || forfeitReason
-                    ? 'Abandòn · Fin match'
+                    ? 'Abandòn'
                     : isSuddenDeath || room.went_to_sudden_death
-                    ? 'Fin match · Sudden Death'
-                    : 'Fin match · Pènalte 1v1'}
+                    ? 'Sudden Death'
+                    : 'Pènalte 1v1'}
                 </p>
                 <h2 className="mt-0.5 font-display text-2xl font-black text-white">
                   {finalResult === 'win'
@@ -1524,8 +1523,8 @@ export default function PenaltyOnlineCanvas({
                 <p className="text-xs text-slate-300 leading-relaxed">
                   {forfeitReason ||
                     (room.forfeited_by === myUserId
-                      ? 'Ou te abandone match la.'
-                      : `${oppName} kite match la. Ou genyen otomatikman!`)}
+                      ? 'Ou abandone match la.'
+                      : `${oppName} kite match la.`)}
                 </p>
               )}
 
@@ -1573,12 +1572,12 @@ export default function PenaltyOnlineCanvas({
         <p className="text-[11px] font-semibold text-center text-sky-200/85">
           {step === 'picking'
             ? amIShooter
-              ? 'Chwazi zòn pou tire (sekrè)'
-              : 'Chwazi zòn pou plonje (sekrè)'
+              ? 'Chwazi zòn tir la'
+              : 'Chwazi zòn plonje a'
             : step === 'waiting_opponent'
-            ? `Chwa w anrejistre · Ap tann ${oppName}...`
+            ? `Ap tann ${oppName}...`
             : showEndModal
-            ? 'Match la fini'
+            ? 'Match fini'
             : 'Swiv aksyon an...'}
         </p>
         <div className="grid grid-cols-3 gap-1.5">

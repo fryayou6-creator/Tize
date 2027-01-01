@@ -1217,7 +1217,7 @@ export async function settleSupabaseRoom(
       });
       return {
         ok: false,
-        error: 'Pa ka deklare forfè tan fini anvan premye kou a jwe oswa san ganyan.',
+        error: 'Pa ka deklare abandòn tan fini anvan premye kou a jwe oswa san ganyan.',
       };
     }
   } else if (reason === 'five_in_a_row') {

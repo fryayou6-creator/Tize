@@ -964,7 +964,7 @@ export default function DominoBoard({
                 ? status === 'round_over'
                   ? 'Manch fini'
                   : status === 'forfeited'
-                  ? 'Match fini pa fòfe'
+                  ? 'Match fini pa abandòn'
                   : 'Match fini'
                 : isMyTurn
                 ? `Se tou pa w (${myName})`
@@ -1390,7 +1390,7 @@ export default function DominoBoard({
             </h3>
             <p className="text-sm text-[#a1a1aa]">
               {isOnline && status === 'playing'
-                ? 'Si ou kite pati a kounye a, ou ap pèdi pa fòfe otomatikman.'
+                ? 'Si ou kite pati a, ou ap pèdi pa abandòn otomatikman.'
                 : 'Pati lokal kont Bot la ap fèmen.'}
             </p>
             <div className="grid grid-cols-2 gap-2.5">
