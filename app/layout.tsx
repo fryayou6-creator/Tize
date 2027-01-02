@@ -20,21 +20,39 @@ const jetbrainsMono = JetBrains_Mono({
   display: 'swap',
 });
 
+const appUrl =
+  process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || undefined;
+
 export const metadata: Metadata = {
-  title: 'Tizè - Jwèt 5 Pwen an Liy (Gomoku 50x50)',
+  ...(appUrl ? { metadataBase: new URL(appUrl) } : {}),
+  title: 'Tizè — Arèn 1v1 anliy',
   description:
-    'Jwe Tizè, jwèt estrateji 50x50 an Kreyòl Ayisyen. Mòd gratis kont zanmi oswa bot, ak mòd pari HTG ak MonCash/NatCash.',
+    'Antre nan arèn nan. Defye zanmi oswa jwè anliy sou Gomoku, Domino, Basket ak Pènalte, Que le meilleur gagne.',
   openGraph: {
-    title: 'Tizè - Jwèt 5 Pwen an Liy (Gomoku 50x50)',
+    title: 'Tizè — Arèn 1v1 anliy',
     description:
-      'Jwe Tizè, jwèt estrateji 50x50 an Kreyòl Ayisyen. Mòd gratis kont zanmi oswa bot, ak mòd pari HTG ak MonCash/NatCash.',
+      'Antre nan arèn nan. Defye zanmi oswa jwè anliy sou Gomoku, Domino, Basket ak Pènalte, Que le meilleur gagne.',
+    siteName: 'Tizè',
     type: 'website',
+    images: [
+      {
+        url: '/images/tize-logo.jpg',
+        width: 980,
+        height: 374,
+        alt: 'Tizè',
+      },
+    ],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Tizè - Jwèt 5 Pwen an Liy (Gomoku 50x50)',
+    title: 'Tizè — Arèn 1v1 anliy',
     description:
-      'Jwe Tizè, jwèt estrateji 50x50 an Kreyòl Ayisyen. Mòd gratis kont zanmi oswa bot, ak mòd pari HTG.',
+      'Antre nan arèn nan. Defye zanmi oswa jwè anliy sou Gomoku, Domino, Basket ak Pènalte, Que le meilleur gagne.',
+    images: ['/images/tize-logo.jpg'],
+  },
+  robots: {
+    index: true,
+    follow: true,
   },
 };
 
